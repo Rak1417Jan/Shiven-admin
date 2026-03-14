@@ -1,0 +1,166 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-body);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+
+  /* Brand + system tokens (non-shadcn extras) */
+  --color-gold: var(--gold);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-text-muted: var(--text-muted);
+  --color-text-light: var(--text-light);
+
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+  --radius-3xl: 24px;
+  --radius-4xl: 28px;
+}
+
+:root {
+  --radius: var(--radius-lg);
+
+  /* Mandatory design system aligned with spec */
+  --background: #f2f4f8;
+  --foreground: #1a1a2e;
+  --card: #ffffff;
+  --card-foreground: #1a1a2e;
+  --popover: #ffffff;
+  --popover-foreground: #1a1a2e;
+
+  /* Brand colors */
+  --primary: #2e5fa3; /* primary blue */
+  --primary-foreground: #ffffff;
+
+  --secondary: #e87722; /* accent orange as secondary */
+  --secondary-foreground: #ffffff;
+
+  --gold: #e87722;
+  --accent: var(--gold);
+  --accent-foreground: #1a1a2e;
+
+  --muted: #e1e4ec;
+  --muted-foreground: #64748b;
+  --text-muted: #64748b;
+  --text-light: #94a3b8;
+
+  --success: #28a745;
+  --warning: #ffc107;
+  --danger: #dc3545;
+  --destructive: var(--danger);
+
+  --border: #c8d0dc;
+  --input: #c8d0dc;
+  --ring: #2e5fa3;
+
+  --chart-1: #2e5fa3;
+  --chart-2: #e87722;
+  --chart-3: #28a745;
+  --chart-4: #ffc107;
+  --chart-5: #dc3545;
+
+  /* Sidebar */
+  --sidebar: #f2f4f8;
+  --sidebar-foreground: #1a1a2e;
+  --sidebar-primary: #2e5fa3;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #dde3f0;
+  --sidebar-accent-foreground: #1a1a2e;
+  --sidebar-border: #c8d0dc;
+  --sidebar-ring: #2e5fa3;
+}
+
+.dark {
+  --background: #0b1020;
+  --foreground: #f2f3f7;
+  --card: #121a33;
+  --card-foreground: #f2f3f7;
+  --popover: #121a33;
+  --popover-foreground: #f2f3f7;
+
+  --primary: #ff6b35;
+  --primary-foreground: #0b1020;
+
+  --secondary: #9a86ff;
+  --secondary-foreground: #0b1020;
+
+  --gold: #f4c430;
+  --accent: var(--gold);
+  --accent-foreground: #0b1020;
+
+  --muted: #182043;
+  --muted-foreground: #b7c0d1;
+  --text-muted: #b7c0d1;
+  --text-light: #8ea0bf;
+
+  --success: #22c46d;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --destructive: var(--danger);
+
+  --border: color-mix(in oklab, white 12%, transparent);
+  --input: color-mix(in oklab, white 16%, transparent);
+  --ring: #9a86ff;
+
+  --sidebar: #0f1730;
+  --sidebar-foreground: #f2f3f7;
+  --sidebar-primary: #ff6b35;
+  --sidebar-primary-foreground: #0b1020;
+  --sidebar-accent: #182043;
+  --sidebar-accent-foreground: #f2f3f7;
+  --sidebar-border: color-mix(in oklab, white 10%, transparent);
+  --sidebar-ring: #9a86ff;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground text-[14px];
+  }
+}
+
+.font-heading {
+  font-family: var(--font-heading);
+}
