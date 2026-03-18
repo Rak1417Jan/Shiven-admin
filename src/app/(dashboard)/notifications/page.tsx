@@ -1,10 +1,88 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
+import { ColumnDef } from "@tanstack/react-table";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { DataTable } from "@/components/shared/DataTable";
+import { ListToolbar } from "@/components/shared/ListToolbar";
+import { useAuthStore } from "@/store/auth";
+import { listNotifications, sendBroadcastNotification } from "@/lib/api/admin/notifications";
+import { toast } from "sonner";
+
+type NotificationRow = {
+  id: string;
+  title: string;
+  audience: string;
+  channel: string;
+  sent: string;
+  opens: string;
+};
+
+const columns: ColumnDef<NotificationRow>[] = [
+  { accessorKey: "id", header: "ID" },
+  { accessorKey: "title", header: "Title" },
+  { accessorKey: "audience", header: "Audience" },
+  { accessorKey: "channel", header: "Channel" },
+  { accessorKey: "sent", header: "Sent" },
+  { accessorKey: "opens", header: "Opens" },
+];
 
 export default function NotificationsPage() {
+  const { token } = useAuthStore();
+
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [title, setTitle] = useState("");
+  const [message, setMessage] = useState("");
+  const [audience, setAudience] = useState<string>("all-users");
+  const [channels, setChannels] = useState<string[]>(["push"]);
+  const [scheduleNow, setScheduleNow] = useState(true);
+  const [scheduleDate, setScheduleDate] = useState("");
+  const [scheduleTime, setScheduleTime] = useState("");
+  const [history, setHistory] = useState<NotificationRow[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+
+    const fetchHistory = async () => {
+      setLoadingHistory(true);
+      const res = await listNotifications(token, { page: 1, limit: 50 });
+      if (res.success && res.data) {
+        const items = (res.data.items || []).map((n: any) => ({
+          id: n.notificationId,
+          title: n.title || n.type,
+          audience: "N/A",
+          channel: (n.channels || []).map((c: any) => c.type).join(", "),
+          sent: new Date(n.createdAt).toLocaleString(),
+          opens: n.readAt ? "Read" : "Unread",
+        }));
+        setHistory(items);
+        setHistoryError(null);
+      } else if (!res.success) {
+        setHistory([]);
+        setHistoryError(res.error?.message || "Failed to load notifications");
+      } else {
+        setHistory([]);
+        setHistoryError("Failed to load notifications");
+      }
+      setLoadingHistory(false);
+    };
+
+    fetchHistory();
+  }, [token]);
+
+  const filteredHistory = useMemo(
+    () =>
+      history.filter((h) =>
+        h.title.toLowerCase().includes(historyQuery.toLowerCase()),
+      ),
+    [history, historyQuery],
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -20,88 +98,159 @@ export default function NotificationsPage() {
           <CardTitle className="text-sm font-semibold">Send Notification</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3 text-xs">
-          <div className="space-y-1">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              Title
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                Title
+              </div>
+              <input
+                className="h-8 w-full rounded-md border border-[#C8D0DC] px-2 text-xs"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
             </div>
-            <input className="h-8 w-full rounded-md border border-[#C8D0DC] px-2 text-xs" />
-          </div>
-          <div className="space-y-1">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              Message
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                Message
+              </div>
+              <textarea
+                className="min-h-[80px] w-full rounded-md border border-[#C8D0DC] px-2 py-1 text-xs"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+              />
             </div>
-            <textarea className="min-h-[80px] w-full rounded-md border border-[#C8D0DC] px-2 py-1 text-xs" />
-          </div>
-          <div className="space-y-1">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              Target Audience
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                Target Audience
+              </div>
+              <div className="space-y-1 rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
+                {[
+                  { id: "all-users", label: "All Users" },
+                  { id: "customers", label: "All Customers" },
+                  { id: "subscribers", label: "All Subscribers" },
+                ].map((item) => (
+                  <label key={item.id} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      className="h-3 w-3"
+                      name="audience"
+                      checked={audience === item.id}
+                      onChange={() => setAudience(item.id)}
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
-            <div className="space-y-1 rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
-              {[
-                "All Users",
-                "All Customers",
-                "All Subscribers",
-                "Specific Platform",
-                "Specific Users",
-                "Filter by Location / Service / Activity",
-              ].map((label) => (
-                <label key={label} className="flex items-center gap-2">
-                  <input type="checkbox" className="h-3 w-3" />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-          <div className="space-y-1">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              Channel
-            </div>
-            <div className="space-y-1 rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
-              {["Push Notification", "In-App Notification", "Email", "SMS", "WhatsApp"].map(
-                (label, idx) => (
-                  <label key={label} className="flex items-center gap-2">
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                Channel
+              </div>
+              <div className="space-y-1 rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
+                {[
+                  { id: "push", label: "Push Notification" },
+                  { id: "email", label: "Email" },
+                  { id: "sms", label: "SMS" },
+                ].map((item) => (
+                  <label key={item.id} className="flex items-center gap-2">
                     <input
                       type="checkbox"
                       className="h-3 w-3"
-                      defaultChecked={idx < 2}
+                      checked={channels.includes(item.id)}
+                      onChange={(e) =>
+                        setChannels((prev) =>
+                          e.target.checked
+                            ? [...prev, item.id]
+                            : prev.filter((c) => c !== item.id),
+                        )
+                      }
                     />
-                    <span>{label}</span>
+                    <span>{item.label}</span>
                   </label>
-                ),
-              )}
+                ))}
+              </div>
             </div>
-          </div>
-          <div className="space-y-1">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              Schedule
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                Schedule
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="schedule"
+                    checked={scheduleNow}
+                    onChange={() => setScheduleNow(true)}
+                  />
+                  <span>Send Now</span>
+                </label>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="schedule"
+                    checked={!scheduleNow}
+                    onChange={() => setScheduleNow(false)}
+                  />
+                  <span>Schedule for later</span>
+                </label>
+                <input
+                  type="date"
+                  className="h-8 rounded-md border border-[#C8D0DC] px-2 text-xs"
+                  disabled={scheduleNow}
+                  value={scheduleDate}
+                  onChange={(e) => setScheduleDate(e.target.value)}
+                />
+                <input
+                  type="time"
+                  className="h-8 rounded-md border border-[#C8D0DC] px-2 text-xs"
+                  disabled={scheduleNow}
+                  value={scheduleTime}
+                  onChange={(e) => setScheduleTime(e.target.value)}
+                />
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1">
-                <input type="radio" name="schedule" defaultChecked />
-                <span>Send Now</span>
-              </label>
-              <label className="flex items-center gap-1">
-                <input type="radio" name="schedule" />
-                <span>Schedule for later</span>
-              </label>
-              <input
-                type="date"
-                className="h-8 rounded-md border border-[#C8D0DC] px-2 text-xs"
-              />
-              <input
-                type="time"
-                className="h-8 rounded-md border border-[#C8D0DC] px-2 text-xs"
-              />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" className="text-xs">
+                Save as Draft
+              </Button>
+              <Button
+                size="sm"
+                className="text-xs"
+                disabled={sending || !token}
+                onClick={async () => {
+                  if (!token) return;
+                  if (!title || !message || channels.length === 0) {
+                    toast.error(
+                      "Please fill title, message and select at least one channel",
+                    );
+                    return;
+                  }
+                  setSending(true);
+                  const scheduledFor =
+                    !scheduleNow && scheduleDate && scheduleTime
+                      ? new Date(
+                          `${scheduleDate}T${scheduleTime}`,
+                        ).toISOString()
+                      : undefined;
+                  const res = await sendBroadcastNotification(token, {
+                    audience: (audience === "customers" || audience === "subscribers") ? (audience as any) : "all",
+                    channels: channels as any,
+                    title,
+                    body: message,
+                    data: scheduledFor ? { scheduledFor } : undefined,
+                  });
+                  if (res.success) {
+                    toast.success(res.message || "Notification sent");
+                  } else {
+                    toast.error(
+                      res.error?.message || "Failed to send notification",
+                    );
+                  }
+                  setSending(false);
+                }}
+              >
+                {sending ? "Sending..." : "Send Notification"}
+              </Button>
             </div>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" className="text-xs">
-              Save as Draft
-            </Button>
-            <Button size="sm" className="text-xs">
-              Send Notification
-            </Button>
-          </div>
         </CardContent>
       </Card>
 
@@ -109,80 +258,36 @@ export default function NotificationsPage() {
         <CardHeader>
           <CardTitle className="text-sm font-semibold">Notification History</CardTitle>
         </CardHeader>
-        <CardContent className="overflow-x-auto text-xs">
-          <table className="min-w-full border-separate border-spacing-y-1">
-            <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                  ID
-                </th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                  Title
-                </th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                  Audience
-                </th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                  Channel
-                </th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                  Sent
-                </th>
-                <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                  Opens
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                {
-                  id: "N001",
-                  title: "New Year Offer",
-                  audience: "All Users",
-                  channel: "Push, Email",
-                  sent: "15 Mar",
-                  opens: "8,450",
-                },
-                {
-                  id: "N002",
-                  title: "Booking Reminder",
-                  audience: "450 customers",
-                  channel: "Push, SMS",
-                  sent: "15 Mar",
-                  opens: "320",
-                },
-                {
-                  id: "N003",
-                  title: "Payment Due",
-                  audience: "25 subscribers",
-                  channel: "Email, SMS",
-                  sent: "14 Mar",
-                  opens: "22",
-                },
-              ].map((row) => (
-                <tr key={row.id} className="bg-white shadow-sm">
-                  <td className="rounded-l-md px-3 py-2 text-muted-foreground">
-                    {row.id}
-                  </td>
-                  <td className="px-3 py-2 font-medium text-foreground">
-                    {row.title}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {row.audience}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {row.channel}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {row.sent}
-                  </td>
-                  <td className="rounded-r-md px-3 py-2 text-muted-foreground">
-                    {row.opens}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <CardContent>
+          <DataTable
+            columns={columns}
+            data={filteredHistory}
+            filterColumnAccessor="title"
+            filterPlaceholder="Filter notifications by title..."
+            filterValue={historyQuery}
+            onFilterValueChange={setHistoryQuery}
+            toolbar={
+              <ListToolbar
+                query={historyQuery}
+                onQueryChange={setHistoryQuery}
+                queryPlaceholder="Search notifications…"
+                actions={
+                  <div className="flex items-center gap-2">
+                    {loadingHistory && (
+                      <span className="text-[11px] text-muted-foreground">
+                        Loading…
+                      </span>
+                    )}
+                    {historyError && (
+                      <span className="text-[11px] text-red-500">
+                        {historyError}
+                      </span>
+                    )}
+                  </div>
+                }
+              />
+            }
+          />
         </CardContent>
       </Card>
     </div>

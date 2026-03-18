@@ -1,9 +1,224 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
+import { ColumnDef } from "@tanstack/react-table";
+
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DataTable } from "@/components/shared/DataTable";
+import { ListToolbar } from "@/components/shared/ListToolbar";
+import { Button } from "@/components/ui/button";
+import { useAuthStore } from "@/store/auth";
+import { toast } from "sonner";
+import { getWalletBalance, listWalletTransactions } from "@/lib/api/admin/wallet";
+import { listPayouts, approvePayout, rejectPayout } from "@/lib/api/admin/payouts";
+import { getSystemConfig } from "@/lib/api/admin/system";
+
+type TxnRow = {
+  id: string;
+  user: string;
+  type: string;
+  amount: string;
+  method: string;
+  date: string;
+  status: string;
+};
+
+type PendingRow = {
+  id: string;
+  user: string;
+  amount: string;
+  requested: string;
+  method: string;
+};
+
+type ConfigRow = {
+  id: string;
+  key: string;
+  value: string;
+  platform: string;
+  updated: string;
+};
+
+const txnColumns: ColumnDef<TxnRow>[] = [
+  { accessorKey: "id", header: "Transaction ID" },
+  { accessorKey: "user", header: "User" },
+  { accessorKey: "type", header: "Type" },
+  { accessorKey: "amount", header: "Amount" },
+  { accessorKey: "method", header: "Method" },
+  { accessorKey: "date", header: "Date" },
+  { accessorKey: "status", header: "Status" },
+];
 
 export default function DigitalWalletPage() {
+  const { token } = useAuthStore();
+  const [txnQuery, setTxnQuery] = useState("");
+  const [pendingQuery, setPendingQuery] = useState("");
+  const [configQuery, setConfigQuery] = useState("");
+  const [balance, setBalance] = useState<number | null>(null);
+  const [txnData, setTxnData] = useState<TxnRow[]>([]);
+  const [pendingRows, setPendingRows] = useState<PendingRow[]>([]);
+  const [systemConfigItems, setSystemConfigItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const formatINR = (value: any) => {
+    if (typeof value !== "number") return typeof value === "string" ? value : "—";
+    return `₹${value.toLocaleString("en-IN")}`;
+  };
+
+  const refreshPending = async () => {
+    if (!token) return;
+    const res = await listPayouts(token, { status: "pending", page: 1, limit: 50 });
+    if (!res.success || !res.data) {
+      setPendingRows([]);
+      return;
+    }
+    const d = res.data as any;
+    const raw = d.items ?? d.payouts ?? d.data ?? [];
+    setPendingRows(
+      (Array.isArray(raw) ? raw : []).map((p: any) => ({
+        id: p.id ?? p.payoutId ?? "",
+        user: p.subscriberName ?? p.userName ?? p.userId ?? "—",
+        amount: typeof p.amountDue === "number" ? formatINR(p.amountDue) : p.amountDue ?? p.amount ?? "—",
+        requested: p.createdAt ?? p.updatedAt ?? p.dueDate ?? p.date ?? "—",
+        method: p.paymentMethod ?? p.method ?? "—",
+      })),
+    );
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    setLoading(true);
+    Promise.all([
+      getWalletBalance(token),
+      listWalletTransactions(token, { limit: 50 }),
+      listPayouts(token, { status: "pending", page: 1, limit: 50 }),
+      getSystemConfig(token),
+    ]).then(([balanceRes, txnRes, pendingRes, configRes]) => {
+        if (balanceRes.success && balanceRes.data) {
+          const b = balanceRes.data as { balance?: number };
+          setBalance(b.balance ?? null);
+        }
+        if (txnRes.success && txnRes.data) {
+          const d = txnRes.data as { items?: any[]; transactions?: any[] };
+          const list = d.items ?? d.transactions ?? [];
+          setTxnData(
+            list.map((t: any) => ({
+              id: t.id ?? "",
+              user: t.userId ?? "—",
+              type: t.type ?? "—",
+              amount: typeof t.amount === "number" ? (t.amount >= 0 ? `+₹${t.amount.toLocaleString("en-IN")}` : `-₹${Math.abs(t.amount).toLocaleString("en-IN")}`) : "—",
+              method: "—",
+              date: t.createdAt ? new Date(t.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—",
+              status: "—",
+            })),
+          );
+        } else {
+          setTxnData([]);
+        }
+        if (pendingRes.success && pendingRes.data) {
+          const d = pendingRes.data as any;
+          const raw = d.items ?? d.payouts ?? d.data ?? [];
+          setPendingRows(
+            (Array.isArray(raw) ? raw : []).map((p: any) => ({
+              id: p.id ?? p.payoutId ?? "",
+              user: p.subscriberName ?? p.userName ?? p.userId ?? "—",
+              amount:
+                typeof p.amountDue === "number"
+                  ? formatINR(p.amountDue)
+                  : p.amountDue ?? p.amount ?? "—",
+              requested: p.createdAt
+                ? new Date(p.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+                : p.dueDate
+                  ? new Date(p.dueDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+                  : "—",
+              method: p.paymentMethod ?? p.method ?? "—",
+            })),
+          );
+        } else {
+          setPendingRows([]);
+        }
+
+        if (configRes.success && configRes.data) {
+          const d = configRes.data as any;
+          const items = d.configurations ?? d.items ?? d.config ?? d.data ?? [];
+          setSystemConfigItems(Array.isArray(items) ? items : []);
+        } else {
+          setSystemConfigItems([]);
+        }
+      }).finally(() => setLoading(false));
+  }, [token]);
+
+  const handleApprove = async (payoutId: string) => {
+    if (!token) return;
+    const res = await approvePayout(token, payoutId, { approved: true, notes: "Processed" });
+    if (res.success) {
+      toast.success("Withdrawal approved.");
+      await refreshPending();
+    } else {
+      toast.error(res.error?.message ?? "Failed to approve");
+    }
+  };
+
+  const handleReject = async (payoutId: string) => {
+    if (!token) return;
+    const res = await rejectPayout(token, payoutId, { reason: "Rejected by admin" });
+    if (res.success) {
+      toast.success("Withdrawal rejected.");
+      await refreshPending();
+    } else {
+      toast.error(res.error?.message ?? "Failed to reject");
+    }
+  };
+
+  const pendingColumns: ColumnDef<PendingRow>[] = [
+    { accessorKey: "id", header: "Request ID" },
+    { accessorKey: "user", header: "User" },
+    { accessorKey: "amount", header: "Amount" },
+    { accessorKey: "requested", header: "Requested" },
+    { accessorKey: "method", header: "Payment Method" },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: ({ row }) => {
+        const item = row.original;
+        return (
+          <div className="flex flex-wrap gap-1">
+            <Button size="sm" onClick={() => handleApprove(item.id)}>
+              Approve
+            </Button>
+            <Button size="sm" variant="outline" disabled>
+              Hold
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => handleReject(item.id)}>
+              Reject
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
+
+  const configRows: ConfigRow[] = useMemo(() => {
+    return (Array.isArray(systemConfigItems) ? systemConfigItems : []).map((c: any) => {
+      const key = String(c.configKey ?? c.key ?? "—");
+      const rawValue = c.configValue ?? c.value ?? "—";
+      const value = typeof rawValue === "object" ? JSON.stringify(rawValue) : String(rawValue);
+      const platform = String(c.platform ?? "—");
+      const updated = c.updatedAt
+        ? new Date(c.updatedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+        : "—";
+      return { id: `${key}_${platform}`, key, value, platform, updated };
+    });
+  }, [systemConfigItems]);
+
+  const configColumns: ColumnDef<ConfigRow>[] = [
+    { accessorKey: "key", header: "Key" },
+    { accessorKey: "value", header: "Value" },
+    { accessorKey: "platform", header: "Platform" },
+    { accessorKey: "updated", header: "Updated" },
+  ];
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -16,11 +231,11 @@ export default function DigitalWalletPage() {
 
       <section className="grid gap-4 md:grid-cols-3 text-xs">
         {[
-          { label: "Total Wallet Balance (All Users)", value: "₹45,50,000" },
-          { label: "Customer Wallets Total", value: "₹28,50,000" },
-          { label: "Subscriber Wallets Total", value: "₹17,00,000" },
-          { label: "Transactions Today", value: "450" },
-          { label: "Transaction Volume Today", value: "₹3,50,000" },
+          { label: "Total Wallet Balance (All Users)", value: balance != null ? `₹${balance.toLocaleString("en-IN")}` : (loading ? "…" : "—") },
+          { label: "Customer Wallets Total", value: "—" },
+          { label: "Subscriber Wallets Total", value: "—" },
+          { label: "Transactions (recent)", value: txnData.length.toString() },
+          { label: "Transaction Volume Today", value: "—" },
         ].map((m) => (
           <Card key={m.label}>
             <CardHeader className="pb-2">
@@ -44,98 +259,43 @@ export default function DigitalWalletPage() {
               Recent Transactions
             </CardTitle>
           </CardHeader>
-          <CardContent className="overflow-x-auto text-xs">
-            <table className="min-w-full border-separate border-spacing-y-1">
-              <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Transaction ID
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    User
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Type
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Amount
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Method
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Date
-                  </th>
-                  <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Status
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  {
-                    id: "TXN001",
-                    user: "Rajesh K. (Customer)",
-                    type: "Add Money",
-                    amount: "+₹1,000",
-                    method: "UPI",
-                    date: "15 Mar",
-                    status: "Success",
-                  },
-                  {
-                    id: "TXN002",
-                    user: "Dr. Aashish (Subscriber)",
-                    type: "Withdrawal",
-                    amount: "-₹5,000",
-                    method: "Bank Transfer",
-                    date: "15 Mar",
-                    status: "Processing",
-                  },
-                  {
-                    id: "TXN003",
-                    user: "Priya S. (Customer)",
-                    type: "Payment",
-                    amount: "-₹800",
-                    method: "Wallet",
-                    date: "15 Mar",
-                    status: "Success",
-                  },
-                  {
-                    id: "TXN004",
-                    user: "Rajesh Kumar (Subscriber)",
-                    type: "Payout",
-                    amount: "-₹2,500",
-                    method: "Bank",
-                    date: "14 Mar",
-                    status: "Completed",
-                  },
-                ].map((row) => (
-                  <tr key={row.id} className="bg-white shadow-sm">
-                    <td className="rounded-l-md px-3 py-2 text-muted-foreground">
-                      {row.id}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.user}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.type}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.amount}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.method}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.date}
-                    </td>
-                    <td className="rounded-r-md px-3 py-2 text-muted-foreground">
-                      {row.status}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <CardContent>
+            {loading && <p className="mb-2 text-xs text-muted-foreground">Loading…</p>}
+            <DataTable
+              columns={txnColumns}
+              data={txnData}
+              filterColumnAccessor="user"
+              filterPlaceholder="Filter by user or ID..."
+              filterValue={txnQuery}
+              onFilterValueChange={setTxnQuery}
+              toolbar={
+                <ListToolbar
+                  query={txnQuery}
+                  onQueryChange={setTxnQuery}
+                  queryPlaceholder="Search by user, type, ID…"
+                  actions={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const csv = "id,user,type,amount,method,date,status\n" +
+                          txnData.map((r) => `${r.id},${r.user},${r.type},${r.amount},${r.method},${r.date},${r.status}`).join("\n");
+                        const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = "wallet-transactions.csv";
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                    >
+                      Export CSV
+                    </Button>
+                  }
+                />
+              }
+            />
           </CardContent>
         </Card>
       </section>
@@ -147,87 +307,22 @@ export default function DigitalWalletPage() {
               Pending Approvals
             </CardTitle>
           </CardHeader>
-          <CardContent className="overflow-x-auto text-xs">
-            <table className="min-w-full border-separate border-spacing-y-1">
-              <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Request ID
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    User
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Amount
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Requested
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Payment Method
-                  </th>
-                  <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  {
-                    id: "WDR001",
-                    user: "Dr. Aashish",
-                    amount: "₹5,000",
-                    requested: "15 Mar",
-                    method: "Bank: HDFC ****1234",
-                  },
-                  {
-                    id: "WDR002",
-                    user: "Rajesh Kumar",
-                    amount: "₹3,500",
-                    requested: "15 Mar",
-                    method: "Bank: SBI ****5678",
-                  },
-                  {
-                    id: "WDR003",
-                    user: "Pandit Gopal",
-                    amount: "₹2,800",
-                    requested: "14 Mar",
-                    method: "UPI ID",
-                  },
-                ].map((row) => (
-                  <tr key={row.id} className="bg-white shadow-sm">
-                    <td className="rounded-l-md px-3 py-2 text-muted-foreground">
-                      {row.id}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.user}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.amount}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.requested}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.method}
-                    </td>
-                    <td className="rounded-r-md px-3 py-2">
-                      <div className="flex flex-wrap gap-1">
-                        <button className="rounded-md bg-[#2E5FA3] px-2 py-1 text-[10px] font-medium text-white">
-                          Approve
-                        </button>
-                        <button className="rounded-md border border-[#C8D0DC] px-2 py-1 text-[10px] font-medium text-muted-foreground">
-                          Hold
-                        </button>
-                        <button className="rounded-md border border-[#C8D0DC] px-2 py-1 text-[10px] font-medium text-muted-foreground">
-                          Reject
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <CardContent>
+            <DataTable
+              columns={pendingColumns}
+              data={pendingRows}
+              filterColumnAccessor="user"
+              filterPlaceholder="Filter by user..."
+              filterValue={pendingQuery}
+              onFilterValueChange={setPendingQuery}
+              toolbar={
+                <ListToolbar
+                  query={pendingQuery}
+                  onQueryChange={setPendingQuery}
+                  queryPlaceholder="Search by user…"
+                />
+              }
+            />
           </CardContent>
         </Card>
       </section>
@@ -236,44 +331,28 @@ export default function DigitalWalletPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-sm font-semibold">
-              Wallet Settings
+              System Configuration
             </CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-3 md:grid-cols-2 text-xs">
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                Minimum Withdrawal (₹)
-              </div>
-              <input className="h-8 w-full rounded-md border border-[#C8D0DC] px-2 text-xs" defaultValue="500" />
-            </div>
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                Maximum Withdrawal per day (₹)
-              </div>
-              <input className="h-8 w-full rounded-md border border-[#C8D0DC] px-2 text-xs" defaultValue="50000" />
-            </div>
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                Withdrawal Fee
-              </div>
-              <input
-                className="h-8 w-full rounded-md border border-[#C8D0DC] px-2 text-xs"
-                defaultValue="₹10 or 1% (whichever is lower)"
-              />
-            </div>
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                Settlement Time
-              </div>
-              <input
-                className="h-8 w-full rounded-md border border-[#C8D0DC] px-2 text-xs"
-                defaultValue="T+2 days"
-              />
-            </div>
+          <CardContent>
+            <DataTable
+              columns={configColumns}
+              data={configRows}
+              filterColumnAccessor="key"
+              filterPlaceholder="Filter by key..."
+              filterValue={configQuery}
+              onFilterValueChange={setConfigQuery}
+              toolbar={
+                <ListToolbar
+                  query={configQuery}
+                  onQueryChange={setConfigQuery}
+                  queryPlaceholder="Search config keys…"
+                />
+              }
+            />
           </CardContent>
         </Card>
       </section>
     </div>
   );
 }
-

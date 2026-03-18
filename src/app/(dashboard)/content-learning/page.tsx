@@ -1,11 +1,106 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
+import { ColumnDef } from "@tanstack/react-table";
+import { toast } from "sonner";
+
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DataTable } from "@/components/shared/DataTable";
+import { ListToolbar } from "@/components/shared/ListToolbar";
 import { Button } from "@/components/ui/button";
+import { useAuthStore } from "@/store/auth";
+import { listResources } from "@/lib/api/admin/resources";
+
+type LearningRow = {
+  id: string;
+  title: string;
+  type: string;
+  platform: string;
+  url: string;
+  updated: string;
+};
+
+const columns: ColumnDef<LearningRow>[] = [
+  { accessorKey: "id", header: "ID" },
+  { accessorKey: "title", header: "Title" },
+  { accessorKey: "platform", header: "Platform" },
+  { accessorKey: "type", header: "Type" },
+  {
+    accessorKey: "url",
+    header: "URL",
+    cell: ({ row }) => {
+      const v = String(row.original.url || "");
+      return v ? (
+        <a className="text-primary underline" href={v} target="_blank" rel="noreferrer">
+          Open
+        </a>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      );
+    },
+  },
+  { accessorKey: "updated", header: "Updated" },
+];
 
 export default function LearningManagementPage() {
+  const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<"courses" | "video" | "myths" | "rightwrong" | "books">("courses");
+  const [rows, setRows] = useState<LearningRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const { token } = useAuthStore();
+
+  const typeForTab = useMemo(() => {
+    // Backend supports generic "resources" type; these are best-effort mappings.
+    switch (tab) {
+      case "courses":
+        return "course";
+      case "video":
+        return "video";
+      case "myths":
+        return "myths_facts";
+      case "rightwrong":
+        return "right_wrong";
+      case "books":
+        return "book";
+    }
+  }, [tab]);
+
+  const load = async () => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const res = await listResources(token, { type: typeForTab, limit: 100 });
+      if (res.success && res.data) {
+        const d = res.data as { items?: any[]; resources?: any[] };
+        const list = d.items ?? d.resources ?? [];
+        setRows(
+          list.map((r: any) => ({
+            id: r.id ?? r.resourceId ?? "",
+            title: r.title ?? r.name ?? "—",
+            type: r.type ?? typeForTab ?? "—",
+            platform: r.platform ?? "—",
+            url: r.url ?? "—",
+            updated: r.updatedAt
+              ? new Date(r.updatedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+              : "—",
+          })),
+        );
+      } else {
+        setRows([]);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, typeForTab]);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -16,7 +111,7 @@ export default function LearningManagementPage() {
         ]}
       />
 
-      <Tabs defaultValue="courses">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as any)}>
         <TabsList className="mb-4 grid w-full grid-cols-5 text-[11px]">
           <TabsTrigger value="courses">Courses</TabsTrigger>
           <TabsTrigger value="video">Video Lessons</TabsTrigger>
@@ -28,38 +123,52 @@ export default function LearningManagementPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm font-semibold">Courses</CardTitle>
+          <CardTitle className="text-sm font-semibold">Content</CardTitle>
         </CardHeader>
-        <CardContent className="overflow-x-auto text-xs">
-          <table className="min-w-full border-separate border-spacing-y-1">
-            <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Course ID</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Course Name</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Platform</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Instructor</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Students</th>
-                <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { id: "CRS001", name: "Vedic Astrology 101", platform: "Astrology", instructor: "Dr. Aashish", students: 450, status: "Published" },
-                { id: "CRS002", name: "Vastu Basics", platform: "Vastu", instructor: "Dr. Vastu", students: 320, status: "Published" },
-                { id: "CRS003", name: "Pooja Rituals Guide", platform: "Poojari", instructor: "Pandit Gopal", students: 280, status: "Draft" },
-                { id: "CRS004", name: "DIY Home Repairs", platform: "Handyman", instructor: "Rajesh Kumar", students: 150, status: "Published" },
-              ].map((row) => (
-                <tr key={row.id} className="bg-white shadow-sm">
-                  <td className="rounded-l-md px-3 py-2 text-muted-foreground">{row.id}</td>
-                  <td className="px-3 py-2 font-medium text-foreground">{row.name}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.platform}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.instructor}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.students}</td>
-                  <td className="rounded-r-md px-3 py-2 text-muted-foreground">{row.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <CardContent>
+          {loading && <p className="mb-2 text-xs text-muted-foreground">Loading…</p>}
+          <DataTable
+            columns={columns}
+            data={rows}
+            filterColumnAccessor="title"
+            filterPlaceholder="Filter by title..."
+            filterValue={query}
+            onFilterValueChange={setQuery}
+            toolbar={
+              <ListToolbar
+                query={query}
+                onQueryChange={setQuery}
+                queryPlaceholder="Search by title, platform…"
+                actions={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (rows.length === 0) {
+                        toast.info("Nothing to export.");
+                        return;
+                      }
+                      const csv =
+                        "id,title,type,platform,url,updated\n" +
+                        rows
+                          .map((r) => `${r.id},${r.title},${r.type},${r.platform},${r.url},${r.updated}`)
+                          .join("\n");
+                      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `learning-${tab}.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    Export CSV
+                  </Button>
+                }
+              />
+            }
+          />
         </CardContent>
       </Card>
     </div>

@@ -38,6 +38,9 @@ interface DataTableProps<TData, TValue> {
   data: TData[];
   filterColumnAccessor: string;
   filterPlaceholder: string;
+  toolbar?: React.ReactNode;
+  filterValue?: string;
+  onFilterValueChange?: (value: string) => void;
 }
 
 export function DataTable<TData, TValue>({
@@ -45,6 +48,9 @@ export function DataTable<TData, TValue>({
   data,
   filterColumnAccessor,
   filterPlaceholder,
+  toolbar,
+  filterValue,
+  onFilterValueChange,
 }: DataTableProps<TData, TValue>) {
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
@@ -73,23 +79,27 @@ export function DataTable<TData, TValue>({
     },
   });
 
+  const currentValue =
+    filterValue ??
+    ((table.getColumn(filterColumnAccessor)?.getFilterValue() as string) ?? "");
+
   return (
     <div className="w-full">
       <div className="flex items-center py-4">
-        <Input
-          placeholder={filterPlaceholder}
-          value={
-            (table
-              .getColumn(filterColumnAccessor)
-              ?.getFilterValue() as string) ?? ""
-          }
-          onChange={(event) =>
-            table
-              .getColumn(filterColumnAccessor)
-              ?.setFilterValue(event.target.value)
-          }
-          className="max-w-sm"
-        />
+        {toolbar ? (
+          <div className="w-full">{toolbar}</div>
+        ) : (
+          <Input
+            placeholder={filterPlaceholder}
+            value={currentValue}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (onFilterValueChange) onFilterValueChange(next);
+              table.getColumn(filterColumnAccessor)?.setFilterValue(next);
+            }}
+            className="max-w-sm"
+          />
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" className="ml-auto">

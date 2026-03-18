@@ -1,10 +1,214 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { ColumnDef } from "@tanstack/react-table";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { DataTable } from "@/components/shared/DataTable";
+import { ListToolbar } from "@/components/shared/ListToolbar";
+import { SlideDrawer } from "@/components/shared/SlideDrawer";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useAuthStore } from "@/store/auth";
+import {
+  addMailingListSubscriber,
+  createMailingList,
+  listMailingLists,
+  listMailingListSubscribers,
+  removeMailingListSubscriber,
+} from "@/lib/api/admin/mailingLists";
 
 export default function MailingListPage() {
+  const { token } = useAuthStore();
+  const [loadingLists, setLoadingLists] = useState(false);
+  const [lists, setLists] = useState<Array<{ id: string; name: string; subscriberCount: number; created: string }>>([]);
+  const [selectedListId, setSelectedListId] = useState<string | null>(null);
+
+  const [loadingSubs, setLoadingSubs] = useState(false);
+  const [subsQuery, setSubsQuery] = useState("");
+  const [subscribers, setSubscribers] = useState<Array<{ id: string; email: string; status: string; subscribedAt: string; onRemove?: () => void }>>([]);
+
+  const [listQuery, setListQuery] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMode, setDrawerMode] = useState<"create_list" | "add_subscriber">("create_list");
+  const [saving, setSaving] = useState(false);
+  const [newListName, setNewListName] = useState("");
+  const [newSubscriberEmail, setNewSubscriberEmail] = useState("");
+
+  const listColumns: ColumnDef<(typeof lists)[number]>[] = useMemo(
+    () => [
+      { accessorKey: "name", header: "List Name" },
+      { accessorKey: "subscriberCount", header: "Subscribers" },
+      { accessorKey: "created", header: "Created" },
+      {
+        id: "actions",
+        header: "Actions",
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div className="flex gap-1">
+              <Button size="sm" variant="outline" onClick={() => setSelectedListId(r.id)}>
+                View
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [],
+  );
+
+  const subscriberColumns: ColumnDef<(typeof subscribers)[number]>[] = useMemo(
+    () => [
+      { accessorKey: "email", header: "Email" },
+      { accessorKey: "status", header: "Status" },
+      { accessorKey: "subscribedAt", header: "Subscribed" },
+      {
+        id: "actions",
+        header: "Actions",
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <Button size="sm" variant="outline" onClick={() => r.onRemove?.()}>
+              Remove
+            </Button>
+          );
+        },
+      },
+    ],
+    [],
+  );
+
+  const loadLists = async () => {
+    if (!token) return;
+    setLoadingLists(true);
+    try {
+      const res = await listMailingLists(token, { limit: 200 });
+      if (res.success && res.data) {
+        const d = res.data as { items?: any[]; lists?: any[] };
+        const list = d.items ?? d.lists ?? [];
+        const mapped = list.map((l: any) => ({
+          id: l.id,
+          name: l.name ?? l.title ?? "—",
+          subscriberCount: l.subscriberCount ?? 0,
+          created: l.createdAt ? new Date(l.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—",
+        }));
+        setLists(mapped);
+        if (!selectedListId && mapped[0]?.id) setSelectedListId(mapped[0].id);
+      } else {
+        setLists([]);
+      }
+    } finally {
+      setLoadingLists(false);
+    }
+  };
+
+  const loadSubscribers = async (listId: string) => {
+    if (!token) return;
+    setLoadingSubs(true);
+    try {
+      const res = await listMailingListSubscribers(token, listId, { limit: 200 });
+      if (res.success && res.data) {
+        const d = res.data as { items?: any[] };
+        const list = d.items ?? [];
+        setSubscribers(
+          list.map((s: any) => ({
+            id: s.id ?? "",
+            email: s.email ?? "—",
+            status: s.status ?? "active",
+            subscribedAt: s.subscribedAt ? new Date(s.subscribedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—",
+            onRemove: () => handleRemoveSubscriber(listId, s.id),
+          })),
+        );
+      } else {
+        setSubscribers([]);
+      }
+    } finally {
+      setLoadingSubs(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    loadLists();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || !selectedListId) return;
+    loadSubscribers(selectedListId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, selectedListId]);
+
+  const handleOpenCreateList = () => {
+    setDrawerMode("create_list");
+    setNewListName("");
+    setDrawerOpen(true);
+  };
+
+  const handleOpenAddSubscriber = () => {
+    if (!selectedListId) {
+      toast.error("Select a list first.");
+      return;
+    }
+    setDrawerMode("add_subscriber");
+    setNewSubscriberEmail("");
+    setDrawerOpen(true);
+  };
+
+  const handleSave = async () => {
+    if (!token) return;
+    setSaving(true);
+    try {
+      if (drawerMode === "create_list") {
+        if (!newListName.trim()) {
+          toast.error("List name is required.");
+          return;
+        }
+        const res = await createMailingList(token, { name: newListName.trim() });
+        if (res.success) {
+          toast.success("List created.");
+          setDrawerOpen(false);
+          await loadLists();
+        } else {
+          toast.error((res as any).error?.message ?? "Failed to create list.");
+        }
+      } else {
+        if (!selectedListId) return;
+        const email = newSubscriberEmail.trim();
+        if (!email) {
+          toast.error("Email is required.");
+          return;
+        }
+        const res = await addMailingListSubscriber(token, selectedListId, { email });
+        if (res.success) {
+          toast.success("Subscriber added.");
+          setDrawerOpen(false);
+          await loadSubscribers(selectedListId);
+          await loadLists();
+        } else {
+          toast.error((res as any).error?.message ?? "Failed to add subscriber.");
+        }
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveSubscriber = async (listId: string, subscriberId: string) => {
+    if (!token) return;
+    const res = await removeMailingListSubscriber(token, listId, subscriberId);
+    if (res.success) {
+      toast.success("Removed.");
+      loadSubscribers(listId);
+      loadLists();
+    } else {
+      toast.error((res as any).error?.message ?? "Failed to remove.");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -14,237 +218,134 @@ export default function MailingListPage() {
           { label: "Mailing Lists" },
         ]}
         primaryActionLabel="+ Create New List"
-        onPrimaryAction={() => undefined}
+        onPrimaryAction={handleOpenCreateList}
       />
 
       <Card>
         <CardHeader>
           <CardTitle className="text-sm font-semibold">Mailing Lists</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3 text-xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full border-separate border-spacing-y-1">
-              <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    List Name
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Subscribers
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Growth
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Last Sent
-                  </th>
-                  <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  {
-                    name: "All Users",
-                    subscribers: "15,750",
-                    growth: "+5%",
-                    lastSent: "15 Mar",
-                  },
-                  {
-                    name: "All Subscribers",
-                    subscribers: "1,250",
-                    growth: "+3%",
-                    lastSent: "14 Mar",
-                  },
-                  {
-                    name: "All Customers",
-                    subscribers: "14,500",
-                    growth: "+5%",
-                    lastSent: "15 Mar",
-                  },
-                  {
-                    name: "Astrology Platform",
-                    subscribers: "5,650",
-                    growth: "+4%",
-                    lastSent: "14 Mar",
-                  },
-                  {
-                    name: "Vastu Platform",
-                    subscribers: "3,480",
-                    growth: "+3%",
-                    lastSent: "13 Mar",
-                  },
-                  {
-                    name: "Poojari Platform",
-                    subscribers: "4,170",
-                    growth: "+4%",
-                    lastSent: "14 Mar",
-                  },
-                  {
-                    name: "Handyman Platform",
-                    subscribers: "2,450",
-                    growth: "+6%",
-                    lastSent: "15 Mar",
-                  },
-                  {
-                    name: "Leads (Not Converted)",
-                    subscribers: "850",
-                    growth: "+8%",
-                    lastSent: "12 Mar",
-                  },
-                ].map((row) => (
-                  <tr key={row.name} className="bg-white shadow-sm">
-                    <td className="rounded-l-md px-3 py-2 font-medium text-foreground">
-                      {row.name}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.subscribers}
-                    </td>
-                    <td className="px-3 py-2 text-[#28A745]">{row.growth}</td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.lastSent}
-                    </td>
-                    <td className="rounded-r-md px-3 py-2">
-                      <div className="flex flex-wrap gap-1">
-                        <Button size="xs" variant="outline">
-                          Send
-                        </Button>
-                        <Button size="xs" variant="outline">
-                          Edit
-                        </Button>
-                        <Button size="xs" variant="outline">
-                          Export
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <CardContent>
+          {loadingLists && <p className="mb-2 text-xs text-muted-foreground">Loading…</p>}
+          <DataTable
+            columns={listColumns}
+            data={lists}
+            filterColumnAccessor="name"
+            filterPlaceholder="Filter lists..."
+            filterValue={listQuery}
+            onFilterValueChange={setListQuery}
+            toolbar={
+              <ListToolbar
+                query={listQuery}
+                onQueryChange={setListQuery}
+                queryPlaceholder="Search lists…"
+                actions={
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={loadLists}>
+                      Refresh
+                    </Button>
+                    <Button size="sm" onClick={handleOpenCreateList}>
+                      + Create New List
+                    </Button>
+                  </div>
+                }
+              />
+            }
+          />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
           <CardTitle className="text-sm font-semibold">
-            List Details — All Users
+            List Details
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3 text-xs">
-          <div className="grid gap-3 md:grid-cols-3">
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                Total Subscribers
-              </div>
-              <div className="rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2 text-sm font-semibold text-foreground">
-                15,750
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                Active (last 30 days)
-              </div>
-              <div className="rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2 text-sm font-semibold text-foreground">
-                12,450 (79%)
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                Unsubscribed / Bounced (this month)
-              </div>
-              <div className="rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2 text-sm font-semibold text-foreground">
-                125 unsubscribed · 45 bounced
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              Subscriber Sample
+        <CardContent>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-muted-foreground">
+              {selectedListId ? `Selected list: ${selectedListId}` : "Select a list to view subscribers."}
             </div>
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" className="text-xs">
-                Export List
+              <Button size="sm" variant="outline" onClick={() => selectedListId && loadSubscribers(selectedListId)} disabled={!selectedListId}>
+                Refresh Subscribers
               </Button>
-              <Button size="sm" variant="outline" className="text-xs">
-                Import Subscribers
-              </Button>
-              <Button size="sm" variant="outline" className="text-xs">
-                Clean List
+              <Button size="sm" onClick={handleOpenAddSubscriber} disabled={!selectedListId}>
+                + Add Subscriber
               </Button>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="mt-2 min-w-full border-separate border-spacing-y-1 text-xs">
-              <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Email
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Name
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Platform
-                  </th>
-                  <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Joined
-                  </th>
-                  <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">
-                    Last Open
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  {
-                    email: "rajesh@email.com",
-                    name: "Rajesh K.",
-                    platform: "All",
-                    joined: "15 Jan",
-                    lastOpen: "2 days ago",
-                  },
-                  {
-                    email: "priya@email.com",
-                    name: "Priya S.",
-                    platform: "Astrology",
-                    joined: "20 Jan",
-                    lastOpen: "1 day ago",
-                  },
-                  {
-                    email: "amit@email.com",
-                    name: "Amit M.",
-                    platform: "Handyman",
-                    joined: "05 Feb",
-                    lastOpen: "5 days ago",
-                  },
-                ].map((row) => (
-                  <tr key={row.email} className="bg-white shadow-sm">
-                    <td className="rounded-l-md px-3 py-2 text-muted-foreground">
-                      {row.email}
-                    </td>
-                    <td className="px-3 py-2 font-medium text-foreground">
-                      {row.name}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.platform}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.joined}
-                    </td>
-                    <td className="rounded-r-md px-3 py-2 text-muted-foreground">
-                      {row.lastOpen}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {loadingSubs && <p className="mb-2 text-xs text-muted-foreground">Loading…</p>}
+          <DataTable
+            columns={subscriberColumns}
+            data={subscribers}
+            filterColumnAccessor="email"
+            filterPlaceholder="Filter subscribers..."
+            filterValue={subsQuery}
+            onFilterValueChange={setSubsQuery}
+            toolbar={
+              <ListToolbar
+                query={subsQuery}
+                onQueryChange={setSubsQuery}
+                queryPlaceholder="Search subscribers…"
+                actions={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (subscribers.length === 0) {
+                        toast.info("Nothing to export.");
+                        return;
+                      }
+                      const csv =
+                        "email,status,subscribedAt\n" +
+                        subscribers.map((s) => `${s.email},${s.status},${s.subscribedAt}`).join("\n");
+                      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `mailing-list-${selectedListId ?? "list"}.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    Export CSV
+                  </Button>
+                }
+              />
+            }
+          />
         </CardContent>
       </Card>
+
+      <SlideDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        title={drawerMode === "create_list" ? "Create Mailing List" : "Add Subscriber"}
+        footer={
+          <div className="flex w-full gap-2">
+            <Button type="button" variant="outline" className="w-1/2" onClick={() => setDrawerOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="button" className="w-1/2" onClick={handleSave} disabled={saving}>
+              {saving ? "Saving..." : "Save"}
+            </Button>
+          </div>
+        }
+      >
+        {drawerMode === "create_list" ? (
+          <div className="space-y-2 text-xs">
+            <Label>List Name</Label>
+            <Input value={newListName} onChange={(e) => setNewListName(e.target.value)} />
+          </div>
+        ) : (
+          <div className="space-y-2 text-xs">
+            <Label>Email</Label>
+            <Input value={newSubscriberEmail} onChange={(e) => setNewSubscriberEmail(e.target.value)} placeholder="name@example.com" />
+          </div>
+        )}
+      </SlideDrawer>
     </div>
   );
 }

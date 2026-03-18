@@ -1,10 +1,97 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
+import { ColumnDef } from "@tanstack/react-table";
+
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DataTable } from "@/components/shared/DataTable";
+import { ListToolbar } from "@/components/shared/ListToolbar";
+import { Button } from "@/components/ui/button";
+import { useAuthStore } from "@/store/auth";
+import { listResources } from "@/lib/api/admin/resources";
+
+type ResourceRow = {
+  id: string;
+  title: string;
+  platform: string;
+  type: string;
+  updated: string;
+  url?: string;
+};
+
+const resourceColumns: ColumnDef<ResourceRow>[] = [
+  { accessorKey: "id", header: "ID" },
+  { accessorKey: "title", header: "Title" },
+  { accessorKey: "platform", header: "Platform" },
+  { accessorKey: "type", header: "Type" },
+  { accessorKey: "updated", header: "Updated" },
+  {
+    id: "actions",
+    header: "Actions",
+    cell: ({ row }) => {
+      const url = row.original.url;
+      return url ? (
+        <a className="text-primary underline" href={url} target="_blank" rel="noreferrer">
+          Open
+        </a>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      );
+    },
+  },
+];
 
 export default function ResourcesPage() {
+  const { token } = useAuthStore();
+  const [tab, setTab] = useState<"blogs" | "articles" | "casestudies" | "gallery" | "posters" | "ctas">("blogs");
+  const [query, setQuery] = useState("");
+  const [rows, setRows] = useState<ResourceRow[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const typeForTab = useMemo(() => {
+    switch (tab) {
+      case "blogs":
+        return "blog";
+      case "articles":
+        return "article";
+      case "casestudies":
+        return "case_study";
+      case "gallery":
+        return "gallery";
+      case "posters":
+        return "poster";
+      case "ctas":
+        return "cta";
+    }
+  }, [tab]);
+
+  useEffect(() => {
+    if (!token) return;
+    setLoading(true);
+    listResources(token, { type: typeForTab, limit: 100 } as any)
+      .then((res) => {
+        if (res.success && res.data) {
+          const d = res.data as { items?: any[]; resources?: any[] };
+          const list = d.items ?? d.resources ?? [];
+          setRows(
+            list.map((r: any) => ({
+              id: r.id ?? r.resourceId ?? "",
+              title: r.title ?? "—",
+              platform: r.platform ?? "—",
+              type: r.type ?? typeForTab ?? "—",
+              updated: r.updatedAt ? new Date(r.updatedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—",
+              url: r.url ? String(r.url) : undefined,
+            })),
+          );
+        } else {
+          setRows([]);
+        }
+      })
+      .finally(() => setLoading(false));
+  }, [token, typeForTab]);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -15,67 +102,71 @@ export default function ResourcesPage() {
         ]}
       />
 
-      <Tabs defaultValue="blogs">
-        <TabsList className="mb-4 grid w-full grid-cols-5 text-[11px]">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as any)}>
+        <TabsList className="mb-4 grid w-full grid-cols-6 text-[11px]">
           <TabsTrigger value="blogs">Blogs</TabsTrigger>
           <TabsTrigger value="articles">Articles</TabsTrigger>
           <TabsTrigger value="casestudies">Case Studies</TabsTrigger>
           <TabsTrigger value="gallery">Gallery</TabsTrigger>
           <TabsTrigger value="posters">Fotos & Posters</TabsTrigger>
+          <TabsTrigger value="ctas">CTAs</TabsTrigger>
         </TabsList>
       </Tabs>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm font-semibold">Blogs / Articles</CardTitle>
+          <CardTitle className="text-sm font-semibold">
+            {tab === "ctas"
+              ? "CTAs"
+              : tab === "gallery"
+                ? "Gallery"
+                : tab === "posters"
+                  ? "Fotos & Posters"
+                  : tab === "casestudies"
+                    ? "Case Studies"
+                    : tab === "articles"
+                      ? "Articles"
+                      : "Blogs / Articles"}
+          </CardTitle>
         </CardHeader>
-        <CardContent className="overflow-x-auto text-xs">
-          <table className="min-w-full border-separate border-spacing-y-1">
-            <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">ID</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Title</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Author</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Platform</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Published</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Views</th>
-                <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { id: "BLG001", title: "5 Vastu Tips for Home", author: "Dr. Vastu", platform: "Vastu", published: "15 Mar", views: "1,250", status: "Published" },
-                { id: "BLG002", title: "Mangal Dosh Remedies", author: "Dr. Aashish", platform: "Astrology", published: "14 Mar", views: "2,100", status: "Published" },
-                { id: "BLG003", title: "Plumbing Maintenance", author: "Rajesh Kumar", platform: "Handyman", published: "13 Mar", views: "850", status: "Published" },
-                { id: "BLG004", title: "Satyanarayan Pooja", author: "Pandit Gopal", platform: "Poojari", published: "12 Mar", views: "1,500", status: "Draft" },
-              ].map((row) => (
-                <tr key={row.id} className="bg-white shadow-sm">
-                  <td className="rounded-l-md px-3 py-2 text-muted-foreground">{row.id}</td>
-                  <td className="px-3 py-2 font-medium text-foreground">{row.title}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.author}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.platform}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.published}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.views}</td>
-                  <td className="rounded-r-md px-3 py-2 text-muted-foreground">{row.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">Gallery</CardTitle>
-        </CardHeader>
-        <CardContent className="text-xs">
-          <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
-            {["Astrology Gallery (45 images)", "Vastu Gallery (32 images)", "Poojari Gallery (28 images)", "Handyman Gallery (50 images)", "Events (75 images)", "Promotional (40 images)"].map((folder) => (
-              <div key={folder} className="flex items-center gap-2 rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
-                <span className="font-medium text-foreground">📁 {folder}</span>
-              </div>
-            ))}
-          </div>
+        <CardContent>
+          {loading && <p className="mb-2 text-xs text-muted-foreground">Loading…</p>}
+          <DataTable
+            columns={resourceColumns}
+            data={rows}
+            filterColumnAccessor="title"
+            filterPlaceholder="Filter by title or author..."
+            filterValue={query}
+            onFilterValueChange={setQuery}
+            toolbar={
+              <ListToolbar
+                query={query}
+                onQueryChange={setQuery}
+                queryPlaceholder="Search by title, author, platform…"
+                actions={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const csv =
+                        "id,title,platform,type,updated,url\n" +
+                        rows.map((r) => `${r.id},${r.title},${r.platform},${r.type},${r.updated},${r.url ?? ""}`).join("\n");
+                      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `resources-${tab}.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    Export CSV
+                  </Button>
+                }
+              />
+            }
+          />
         </CardContent>
       </Card>
     </div>

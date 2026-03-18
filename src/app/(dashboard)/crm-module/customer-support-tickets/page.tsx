@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { ArrowUpDown, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
@@ -16,10 +17,23 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { DataTable } from "@/components/shared/DataTable";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { mockSupportTickets } from "@/data/mock/supportTickets";
-import { SupportTicket } from "@/types/admin";
+import { useAuthStore } from "@/store/auth";
+import {
+  listSupportTickets,
+  updateSupportTicket,
+  type AdminSupportTicketListItem,
+} from "@/lib/api/admin/supportTickets";
 
-const columns: ColumnDef<SupportTicket>[] = [
+type SupportTicketRow = AdminSupportTicketListItem & {
+  customerName?: string;
+  assignedStaff?: string;
+  priority?: string;
+  onAssign?: () => void;
+  onChangeStatus?: () => void;
+  onClose?: () => void;
+};
+
+const columns: ColumnDef<SupportTicketRow>[] = [
   {
     id: "select",
     header: ({ table }) => (
@@ -99,17 +113,21 @@ const columns: ColumnDef<SupportTicket>[] = [
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>Actions</DropdownMenuLabel>
             <DropdownMenuItem
-              onClick={() => navigator.clipboard.writeText(ticket.id)}
+              onClick={() => navigator.clipboard.writeText(ticket.ticketId)}
             >
               Copy Ticket ID
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem>View Details</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => toast.info("Assign staff (demo)")}>Assign Staff</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => toast.info("Change status (demo)")}>Change Status</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => toast.info("Add notes (demo)")}>Add Notes</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => toast.success("Track resolution (demo)")}>Track Resolution</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => toast.success("Close ticket (demo)")}>Close Ticket</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => ticket.onAssign?.()}>
+              Assign Staff
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => ticket.onChangeStatus?.()}>
+              Change Status
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled>Add Notes</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => ticket.onClose?.()}>
+              Close Ticket
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       );
@@ -118,6 +136,98 @@ const columns: ColumnDef<SupportTicket>[] = [
 ];
 
 export default function CustomerSupportTicketsPage() {
+  const { token } = useAuthStore();
+  const [items, setItems] = useState<SupportTicketRow[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    const load = async () => {
+      setLoading(true);
+      const res = await listSupportTickets(token, {
+        status: statusFilter === "all" ? undefined : statusFilter,
+        page: 1,
+        limit: 50,
+      });
+      if (res.success && res.data) {
+        const rows: SupportTicketRow[] = res.data.tickets.map((t) => ({
+          ...t,
+          customerName: t.userId,
+          assignedStaff: t.assigneeId ?? "-",
+          onAssign: async () => {
+            if (!token) return;
+            const r = await updateSupportTicket(token, t.ticketId, {
+              assigneeId: t.assigneeId || "auto-assigned",
+              status: "in_progress",
+            });
+            if (r.success) {
+              toast.success("Ticket assigned");
+              setItems((prev) =>
+                prev.map((row) =>
+                  row.ticketId === t.ticketId
+                    ? { ...row, status: "in_progress", assigneeId: r.data.assigneeId }
+                    : row,
+                ),
+              );
+            } else {
+              toast.error(r.error?.message || "Failed to assign ticket");
+            }
+          },
+          onChangeStatus: async () => {
+            if (!token) return;
+            const newStatus = t.status === "open" ? "in_progress" : "resolved";
+            const r = await updateSupportTicket(token, t.ticketId, {
+              status: newStatus as any,
+            });
+            if (r.success) {
+              toast.success("Ticket status updated");
+              setItems((prev) =>
+                prev.map((row) =>
+                  row.ticketId === t.ticketId ? { ...row, status: newStatus } : row,
+                ),
+              );
+            } else {
+              toast.error(r.error?.message || "Failed to change status");
+            }
+          },
+          onClose: async () => {
+            if (!token) return;
+            const r = await updateSupportTicket(token, t.ticketId, {
+              status: "closed",
+            });
+            if (r.success) {
+              toast.success("Ticket closed");
+              setItems((prev) =>
+                prev.map((row) =>
+                  row.ticketId === t.ticketId ? { ...row, status: "closed" } : row,
+                ),
+              );
+            } else {
+              toast.error(r.error?.message || "Failed to close ticket");
+            }
+          },
+        }));
+        setItems(rows);
+        setError(null);
+      } else if (!res.success) {
+        setItems([]);
+        setError(res.error?.message || "Failed to load tickets");
+      } else {
+        setItems([]);
+        setError("Failed to load tickets");
+      }
+      setLoading(false);
+    };
+    load();
+  }, [token, statusFilter]);
+
+  const filtered = useMemo(
+    () => items,
+    [items],
+  );
+
   return (
     <div className="space-y-8">
       <div>
@@ -130,9 +240,33 @@ export default function CustomerSupportTicketsPage() {
       </div>
       <DataTable
         columns={columns}
-        data={mockSupportTickets}
+        data={filtered}
         filterColumnAccessor="subject"
         filterPlaceholder="Filter tickets by subject..."
+        toolbar={
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-muted-foreground">Status:</span>
+              <select
+                className="h-8 rounded-md border border-[#C8D0DC] px-2 text-xs"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="all">All</option>
+                <option value="open">Open</option>
+                <option value="in_progress">In Progress</option>
+                <option value="resolved">Resolved</option>
+                <option value="closed">Closed</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              {loading && (
+                <span className="text-[11px] text-muted-foreground">Loading…</span>
+              )}
+              {error && <span className="text-[11px] text-red-500">{error}</span>}
+            </div>
+          </div>
+        }
       />
     </div>
   );

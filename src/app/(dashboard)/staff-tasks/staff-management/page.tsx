@@ -1,107 +1,52 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable } from "@/components/shared/DataTable";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { StaffMember } from "@/types/admin";
+import { SlideDrawer } from "@/components/shared/SlideDrawer";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useAuthStore } from "@/store/auth";
+import { listStaff, createStaff, type AdminStaffListItem } from "@/lib/api/admin/staff";
 
-type StaffRow = Omit<StaffMember, "role" | "status"> & {
-  role: string;
-  status: string;
-  phone?: string;
-  platforms?: string[];
-  tasksAssigned?: number;
-};
-
-const mockStaff: StaffRow[] = [
-  {
-    id: "ST001",
-    name: "Amit Sharma",
-    email: "amit.sharma@platform.com",
-    role: "Super Admin",
-    status: "Active",
-    lastLogin: new Date().toISOString(),
-    phone: "+91 98765 43211",
-    platforms: ["All Platforms"],
-  },
-  {
-    id: "ST002",
-    name: "Priya Mehta",
-    email: "priya.mehta@platform.com",
-    role: "Content Manager",
-    status: "Active",
-    lastLogin: new Date().toISOString(),
-    phone: "+91 98765 43212",
-    platforms: ["Astrology", "Vastu"],
-  },
-  {
-    id: "ST003",
-    name: "Rajesh Kumar",
-    email: "rajesh.kumar@platform.com",
-    role: "Subscriber Manager",
-    status: "Active",
-    lastLogin: new Date().toISOString(),
-    phone: "+91 98765 43213",
-    platforms: ["All Platforms"],
-  },
-  {
-    id: "ST004",
-    name: "Sunita Patel",
-    email: "sunita.patel@platform.com",
-    role: "Finance Admin",
-    status: "Active",
-    lastLogin: new Date().toISOString(),
-    phone: "+91 98765 43214",
-    platforms: ["All Platforms"],
-  },
-  {
-    id: "ST005",
-    name: "Vikram Singh",
-    email: "vikram.singh@platform.com",
-    role: "Support Staff",
-    status: "On Leave",
-    lastLogin: new Date().toISOString(),
-    phone: "+91 98765 43215",
-    platforms: ["Handyman", "Poojari"],
-  },
-];
+type StaffRow = AdminStaffListItem & { tasksAssigned?: number };
 
 const columns: ColumnDef<StaffRow>[] = [
-  {
-    accessorKey: "id",
-    header: "ID",
-  },
-  {
-    accessorKey: "name",
-    header: "Name",
-  },
-  {
-    accessorKey: "role",
-    header: "Role",
-  },
+  { accessorKey: "id", header: "ID" },
+  { accessorKey: "name", header: "Name" },
+  { accessorKey: "role", header: "Role" },
   {
     accessorKey: "platforms",
     header: "Platform Access",
     cell: ({ row }) => (
       <span className="text-xs text-muted-foreground">
-        {(row.getValue("platforms") as string[]).join(", ")}
+        {((row.getValue("platforms") as string[]) ?? []).join(", ") || "—"}
       </span>
     ),
   },
   {
     accessorKey: "status",
     header: "Status",
-    cell: ({ row }) => <StatusBadge status={row.getValue("status")} />,
+    cell: ({ row }) => <StatusBadge status={String(row.getValue("status") ?? "active")} />,
   },
   {
     accessorKey: "lastLogin",
     header: "Last Active",
-    cell: () => <span className="text-xs text-muted-foreground">5 min ago</span>,
+    cell: ({ row }) => (
+      <span className="text-xs text-muted-foreground">
+        {row.getValue("lastLogin")
+          ? new Date(row.getValue("lastLogin") as string).toLocaleDateString()
+          : "—"}
+      </span>
+    ),
   },
   {
     accessorKey: "tasksAssigned",
@@ -123,11 +68,88 @@ const columns: ColumnDef<StaffRow>[] = [
   },
 ];
 
+const ROLES = ["Super Admin", "Content Manager", "Subscriber Manager", "Finance Admin", "Support Staff"];
+const PLATFORMS = ["astrology", "vastu", "poojari", "handyman"];
+
 export default function StaffManagementPage() {
-  const rows: StaffRow[] = mockStaff.map((staff, index) => ({
-    ...staff,
-    tasksAssigned: [3, 5, 2, 4, 0][index] ?? 0,
-  }));
+  const { token } = useAuthStore();
+  const [rows, setRows] = useState<StaffRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    role: "Support Staff",
+    platforms: [] as string[],
+    temporaryPassword: "",
+  });
+
+  useEffect(() => {
+    if (!token) return;
+    const load = async () => {
+      setLoading(true);
+      const res = await listStaff(token, { page: 1, limit: 50 });
+      if (res.success && res.data?.staff) {
+        setRows(
+          res.data.staff.map((s) => ({
+            ...s,
+            tasksAssigned: 0,
+          })),
+        );
+        setError(null);
+      } else {
+        setError(
+          !res.success
+            ? (res as any).error?.message ?? "Failed to load staff"
+            : "Backend staff API not implemented yet. See missing_apis_2.md.",
+        );
+        setRows([]);
+      }
+      setLoading(false);
+    };
+    load();
+  }, [token]);
+
+  const handleAddStaff = async () => {
+    if (!token) return;
+    if (!form.email?.trim() || !form.name?.trim()) {
+      toast.error("Name and email are required.");
+      return;
+    }
+    setSaving(true);
+    const res = await createStaff(token, {
+      name: form.name.trim(),
+      email: form.email.trim(),
+      role: form.role,
+      platforms: form.platforms.length ? (form.platforms as any) : undefined,
+      temporaryPassword: form.temporaryPassword || undefined,
+    });
+    if (res.success) {
+      toast.success("Staff created. Refreshing list…");
+      setDrawerOpen(false);
+      setForm({ name: "", email: "", role: "Support Staff", platforms: [], temporaryPassword: "" });
+      if (res.data?.id) {
+        setRows((prev) => [
+          ...prev,
+          {
+            id: res.data.id,
+            name: form.name.trim(),
+            email: form.email.trim(),
+            role: form.role,
+            status: "active",
+            tasksAssigned: 0,
+          },
+        ]);
+      }
+    } else {
+      toast.error(
+        (res as any).error?.message ?? "Backend staff API not implemented. See missing_apis_2.md.",
+      );
+    }
+    setSaving(false);
+  };
 
   return (
     <div className="space-y-6">
@@ -138,8 +160,14 @@ export default function StaffManagementPage() {
           { label: "Staff & Task Management" },
         ]}
         primaryActionLabel="+ Add New Staff"
-        onPrimaryAction={() => undefined}
+        onPrimaryAction={() => setDrawerOpen(true)}
       />
+
+      {error && (
+        <p className="text-sm text-amber-600">
+          {error}
+        </p>
+      )}
 
       <Card>
         <CardHeader>
@@ -152,9 +180,92 @@ export default function StaffManagementPage() {
             filterColumnAccessor="name"
             filterPlaceholder="Search staff by name, email or role..."
           />
+          {loading && <p className="mt-2 text-xs text-muted-foreground">Loading…</p>}
         </CardContent>
       </Card>
+
+      <SlideDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        title="Add New Staff"
+        footer={
+          <div className="flex w-full gap-2">
+            <Button variant="outline" className="w-1/2" type="button" onClick={() => setDrawerOpen(false)}>
+              Cancel
+            </Button>
+            <Button className="w-1/2" type="button" disabled={saving} onClick={handleAddStaff}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-sm">
+          <div className="space-y-2">
+            <Label>Name *</Label>
+            <Input
+              placeholder="Full name"
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Email *</Label>
+            <Input
+              type="email"
+              placeholder="email@platform.com"
+              value={form.email}
+              onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Role</Label>
+            <Select value={form.role} onValueChange={(v) => setForm((f) => ({ ...f, role: v }))}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ROLES.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {r}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label>Platform access (optional)</Label>
+            <p className="text-xs text-muted-foreground">Leave empty for all platforms. Backend may require specific format.</p>
+            <div className="flex flex-wrap gap-2">
+              {PLATFORMS.map((p) => (
+                <label key={p} className="flex items-center gap-1 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={form.platforms.includes(p)}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        platforms: e.target.checked
+                          ? [...f.platforms, p]
+                          : f.platforms.filter((x) => x !== p),
+                      }))
+                    }
+                  />
+                  {p}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label>Temporary password (optional)</Label>
+            <Input
+              type="password"
+              placeholder="Leave empty to send invite email"
+              value={form.temporaryPassword}
+              onChange={(e) => setForm((f) => ({ ...f, temporaryPassword: e.target.value }))}
+            />
+          </div>
+        </div>
+      </SlideDrawer>
     </div>
   );
 }
-

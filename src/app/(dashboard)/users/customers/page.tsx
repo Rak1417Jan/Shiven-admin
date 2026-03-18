@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { ArrowUpDown, MoreHorizontal } from "lucide-react";
 
@@ -15,10 +16,22 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { DataTable } from "@/components/shared/DataTable";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { mockCustomers } from "@/data/mock/customers";
-import { Customer } from "@/types/admin";
+import { ListToolbar } from "@/components/shared/ListToolbar";
+import { useAuthStore } from "@/store/auth";
+import { listUsers } from "@/lib/api/admin/users";
+import type { UserStatus } from "@/types/backend";
 
-const columns: ColumnDef<Customer>[] = [
+interface CustomerRow {
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  walletBalance: number;
+  bookingCount: number;
+  status: UserStatus;
+}
+
+const columns: ColumnDef<CustomerRow>[] = [
   {
     id: "select",
     header: ({ table }) => (
@@ -43,17 +56,15 @@ const columns: ColumnDef<Customer>[] = [
   },
   {
     accessorKey: "name",
-    header: ({ column }) => {
-      return (
-        <Button
-          variant="ghost"
-          onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-        >
-          Name
-          <ArrowUpDown className="ml-2 h-4 w-4" />
-        </Button>
-      );
-    },
+    header: ({ column }) => (
+      <Button
+        variant="ghost"
+        onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+      >
+        Name
+        <ArrowUpDown className="ml-2 h-4 w-4" />
+      </Button>
+    ),
   },
   {
     accessorKey: "email",
@@ -67,11 +78,11 @@ const columns: ColumnDef<Customer>[] = [
     accessorKey: "walletBalance",
     header: () => <div className="text-right">Wallet Balance</div>,
     cell: ({ row }) => {
-      const amount = parseFloat(row.getValue("walletBalance"));
+      const amount = row.getValue<number>("walletBalance");
       const formatted = new Intl.NumberFormat("en-IN", {
         style: "currency",
         currency: "INR",
-      }).format(amount);
+      }).format(amount ?? 0);
 
       return <div className="text-right font-medium">{formatted}</div>;
     },
@@ -80,8 +91,8 @@ const columns: ColumnDef<Customer>[] = [
     accessorKey: "bookingCount",
     header: () => <div className="text-right">Bookings</div>,
     cell: ({ row }) => {
-      const count = parseFloat(row.getValue("bookingCount"));
-      return <div className="text-right font-medium">{count}</div>;
+      const count = row.getValue<number>("bookingCount");
+      return <div className="text-right font-medium">{count ?? 0}</div>;
     },
   },
   {
@@ -106,7 +117,7 @@ const columns: ColumnDef<Customer>[] = [
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>Actions</DropdownMenuLabel>
             <DropdownMenuItem
-              onClick={() => navigator.clipboard.writeText(customer.id)}
+              onClick={() => navigator.clipboard.writeText(customer.userId)}
             >
               Copy Customer ID
             </DropdownMenuItem>
@@ -124,6 +135,50 @@ const columns: ColumnDef<Customer>[] = [
 ];
 
 export default function CustomersPage() {
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [items, setItems] = useState<CustomerRow[]>([]);
+  const token = useAuthStore((state) => state.token);
+
+  useEffect(() => {
+    const fetchCustomers = async () => {
+      if (!token) return;
+      setLoading(true);
+      const res = await listUsers(token, { role: "customer", page: 1, limit: 50 });
+      if (res.success) {
+        const payload: any = (res as any).data;
+        const rows: CustomerRow[] = payload.users.map((u: any) => ({
+          userId: u.userId,
+          name:
+            u.profile?.displayName ||
+            `${u.profile?.firstName ?? ""} ${u.profile?.lastName ?? ""}`.trim() ||
+            u.email,
+          email: u.email,
+          phone: u.phone,
+          walletBalance: u.wallet?.balance ?? 0,
+          bookingCount: u.stats?.bookingCount ?? 0,
+          status: u.status,
+        }));
+        setItems(rows);
+      } else {
+        setItems([]);
+      }
+      setLoading(false);
+    };
+
+    fetchCustomers();
+  }, [token]);
+
+  const filtered = useMemo(
+    () =>
+      items.filter(
+        (c) =>
+          c.name.toLowerCase().includes(query.toLowerCase()) ||
+          c.email.toLowerCase().includes(query.toLowerCase())
+      ),
+    [items, query]
+  );
+
   return (
     <div className="space-y-8">
       <div>
@@ -136,10 +191,43 @@ export default function CustomersPage() {
       </div>
       <DataTable
         columns={columns}
-        data={mockCustomers}
+        data={filtered}
         filterColumnAccessor="name"
         filterPlaceholder="Filter customers by name..."
+        filterValue={query}
+        onFilterValueChange={setQuery}
+        toolbar={
+          <ListToolbar
+            query={query}
+            onQueryChange={setQuery}
+            queryPlaceholder="Search by name…"
+            actions={
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  const header = "userId,name,email,phone\n";
+                  const rows = filtered
+                    .map((c) => `${c.userId},${c.name},${c.email},${c.phone}`)
+                    .join("\n");
+                  const blob = new Blob([header + rows], {
+                    type: "text/csv;charset=utf-8",
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = "customers.csv";
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                Download CSV
+              </Button>
+            }
+          />
+        }
       />
     </div>
   );
 }
+

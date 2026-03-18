@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { ArrowUpDown, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
@@ -16,10 +17,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { DataTable } from "@/components/shared/DataTable";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { mockQueries } from "@/data/mock/queries";
-import { SupportQuery } from "@/data/mock/queries";
+import { PageHeader } from "@/components/shared/PageHeader";
+import { useAuthStore } from "@/store/auth";
+import { listServiceRequests } from "@/lib/api/admin/serviceRequests";
 
-const columns: ColumnDef<SupportQuery>[] = [
+type ServiceRequestRow = { id: string; subject: string; customerName: string; status: string; createdAt: string };
+
+const columns: ColumnDef<ServiceRequestRow>[] = [
   {
     id: "select",
     header: ({ table }) => (
@@ -78,7 +82,6 @@ const columns: ColumnDef<SupportQuery>[] = [
     enableHiding: false,
     cell: ({ row }) => {
       const query = row.original;
-
       return (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -89,11 +92,7 @@ const columns: ColumnDef<SupportQuery>[] = [
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>Actions</DropdownMenuLabel>
-            <DropdownMenuItem
-              onClick={() => navigator.clipboard.writeText(query.id)}
-            >
-              Copy Request ID
-            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => navigator.clipboard.writeText(query.id)}>Copy Request ID</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem>View Details</DropdownMenuItem>
             <DropdownMenuItem onClick={() => toast.info("Assign staff (demo)")}>Assign Staff</DropdownMenuItem>
@@ -107,19 +106,45 @@ const columns: ColumnDef<SupportQuery>[] = [
 ];
 
 export default function ServiceRequestsPage() {
+  const { token } = useAuthStore();
+  const [rows, setRows] = useState<ServiceRequestRow[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    setLoading(true);
+    listServiceRequests(token, { limit: 100 })
+      .then((res) => {
+        if (res.success && res.data) {
+          const d = res.data as { items?: any[]; requests?: any[] };
+          const list = d.items ?? d.requests ?? [];
+          setRows(
+            list.map((r: any) => ({
+              id: r.id ?? r.requestId ?? "",
+              subject: r.subject ?? r.type ?? "—",
+              customerName: r.userId ?? "—",
+              status: r.status ?? "open",
+              createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : "",
+            })),
+          );
+        } else {
+          setRows([]);
+        }
+      })
+      .finally(() => setLoading(false));
+  }, [token]);
+
   return (
     <div className="space-y-8">
-      <div>
-        <h2 className="font-heading text-2xl font-bold tracking-tight">
-          Service Requests
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          Manage customer service requests and support tickets.
-        </p>
-      </div>
+      <PageHeader
+        title="Service Requests"
+        breadcrumb={[{ label: "Home", href: "/dashboard" }, { label: "Service Requests" }]}
+      />
+      <p className="text-sm text-muted-foreground">Manage customer service requests and support tickets.</p>
+      {loading && <p className="text-xs text-muted-foreground">Loading…</p>}
       <DataTable
         columns={columns}
-        data={mockQueries}
+        data={rows}
         filterColumnAccessor="subject"
         filterPlaceholder="Filter requests by subject..."
       />

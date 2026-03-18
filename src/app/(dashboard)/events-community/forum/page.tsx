@@ -1,10 +1,42 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useAuthStore } from "@/store/auth";
+import { listForumTopics } from "@/lib/api/admin/forum";
 
 export default function ForumPage() {
+  const { token } = useAuthStore();
+  const [rows, setRows] = useState<{ topic: string; by: string; platform: string; posts: number; last: string; status: string }[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    setLoading(true);
+    listForumTopics(token, { limit: 100 })
+      .then((res) => {
+        if (res.success && res.data) {
+          const d = res.data as { items?: any[]; topics?: any[] };
+          const list = d.items ?? d.topics ?? [];
+          setRows(
+            list.map((t: any) => ({
+              topic: t.title ?? "—",
+              by: t.authorId ?? "—",
+              platform: "—",
+              posts: t.replyCount ?? 0,
+              last: t.createdAt ? new Date(t.createdAt).toLocaleDateString() : "—",
+              status: t.status ?? "Active",
+            })),
+          );
+        } else {
+          setRows([]);
+        }
+      })
+      .finally(() => setLoading(false));
+  }, [token]);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -41,13 +73,10 @@ export default function ForumPage() {
               </tr>
             </thead>
             <tbody>
-              {[
-                { topic: "Vastu Tips for Beginners", by: "Dr. Vastu", platform: "Vastu", posts: 45, last: "2 hours ago", status: "Active" },
-                { topic: "Plumbing Best Practices", by: "Rajesh Kumar", platform: "Handyman", posts: 32, last: "5 hours ago", status: "Active" },
-                { topic: "Astrology Predictions 2024", by: "Dr. Aashish", platform: "Astrology", posts: 78, last: "1 day ago", status: "Active" },
-                { topic: "Pooja Rituals Question", by: "Pandit Gopal", platform: "Poojari", posts: 23, last: "2 days ago", status: "Active" },
-              ].map((row) => (
-                <tr key={row.topic} className="bg-white shadow-sm">
+              {loading && <tr><td colSpan={6} className="px-3 py-4 text-center text-muted-foreground">Loading…</td></tr>}
+              {rows.length === 0 && !loading && <tr><td colSpan={6} className="px-3 py-4 text-center text-muted-foreground">No topics.</td></tr>}
+              {rows.map((row) => (
+                <tr key={row.topic + row.by} className="bg-white shadow-sm">
                   <td className="rounded-l-md px-3 py-2 font-medium text-foreground">{row.topic}</td>
                   <td className="px-3 py-2 text-muted-foreground">{row.by}</td>
                   <td className="px-3 py-2 text-muted-foreground">{row.platform}</td>

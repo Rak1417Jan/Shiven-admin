@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
-import { toast } from "sonner";
-
-import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DataTable } from "@/components/shared/DataTable";
+import { ListToolbar } from "@/components/shared/ListToolbar";
+import { StatusBadge } from "@/components/shared/StatusBadge";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -13,170 +15,304 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { DataTable } from "@/components/shared/DataTable";
-import { mockCategoryPerformance, mockAstrologers } from "@/data/mock";
-import { CategoryPerformance, Astrologer } from "@/types/admin";
+import { useAuthStore } from "@/store/auth";
+import { getRevenueReport } from "@/lib/api/admin/analytics";
 
-const mockSummary = {
-  grossRevenue: 5420000,
-  platformCommission: 1084000,
-  astrologerPayouts: 4336000,
-  netRevenue: 1084000,
+type TransactionRow = {
+  id: string;
+  date: string;
+  source: string;
+  type: string;
+  description: string;
+  amount: number;
+  status: string;
 };
 
-function formatRevenue(n: number) {
-  if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
-  return `₹${(n / 1000).toFixed(0)}K`;
-}
-
-const categoryColumns: ColumnDef<CategoryPerformance>[] = [
+const columns: ColumnDef<TransactionRow>[] = [
+  { accessorKey: "id", header: "Txn ID" },
+  { accessorKey: "date", header: "Date" },
+  { accessorKey: "source", header: "Source" },
+  { accessorKey: "type", header: "Revenue Type" },
+  { accessorKey: "description", header: "Description" },
   {
-    accessorKey: "category",
-    header: "Category",
-  },
-  {
-    accessorKey: "revenue",
-    header: () => <div className="text-right">Revenue</div>,
+    accessorKey: "amount",
+    header: () => <div className="text-right">Amount</div>,
     cell: ({ row }) => {
-      const revenue = parseFloat(row.getValue("revenue"));
-      return <div className="text-right font-medium">{formatRevenue(revenue)}</div>;
+      const amount = parseFloat(row.getValue("amount"));
+      const formatted = new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR",
+      }).format(amount);
+      return <div className="text-right font-medium">{formatted}</div>;
     },
   },
   {
-    accessorKey: "growth",
-    header: () => <div className="text-right">Growth</div>,
-    cell: ({ row }) => <div className="text-right">{row.getValue("growth") ?? "-"}</div>,
-  },
-];
-
-const providerRevenueColumns: ColumnDef<Astrologer>[] = [
-  {
-    accessorKey: "name",
-    header: "Provider Name",
-  },
-  {
-    accessorKey: "category",
-    header: "Category",
-  },
-  {
-    accessorKey: "totalBookings",
-    header: () => <div className="text-right">Total Bookings</div>,
-    cell: ({ row }) => (
-      <div className="text-right">{row.getValue("totalBookings")}</div>
-    ),
-  },
-  {
-    accessorKey: "revenue", // Placeholder for actual revenue field if added to Astrologer type
-    header: () => <div className="text-right">Revenue</div>,
-    cell: ({ row }) => {
-      // This is a placeholder; actual revenue would come from backend data
-      const revenue = row.original.totalBookings * 500; // Example calculation
-      return <div className="text-right font-medium">{formatRevenue(revenue)}</div>;
-    },
+    accessorKey: "status",
+    header: "Status",
+    cell: ({ row }) => <StatusBadge status={row.getValue("status")} />,
   },
 ];
 
 export default function RevenueOverviewPage() {
-  const [range, setRange] = useState("30");
+  const { token } = useAuthStore();
+
+  const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("ALL");
+  const [groupBy, setGroupBy] = useState<"day" | "week" | "month">("day");
+  const [platformFilter, setPlatformFilter] = useState<string>("all");
+
+  const [summaryTotal, setSummaryTotal] = useState<number | null>(null);
+  const [transactionCount, setTransactionCount] = useState<number | null>(null);
+  const [chartData, setChartData] = useState<
+    { id: string; date: string; source: string; type: string; description: string; amount: number; status: string }[]
+  >([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+
+    const fetchReport = async () => {
+      setLoading(true);
+      const now = new Date();
+      const from = new Date();
+      from.setDate(now.getDate() - 30);
+      const res = await getRevenueReport(token, {
+        from: from.toISOString().slice(0, 10),
+        to: now.toISOString().slice(0, 10),
+        groupBy,
+        platform: platformFilter === "all" ? undefined : (platformFilter as "astrology" | "vastu" | "poojari" | "handyman"),
+      });
+
+      if (res.success && res.data) {
+        setSummaryTotal(res.data.summary.totalRevenue ?? null);
+        setTransactionCount(res.data.summary.transactionCount ?? null);
+
+        const rows: TransactionRow[] = (res.data.chartData || []).map(
+          (item: any, index: number) => ({
+            id: `${item.date || item.week || item.month || "row"}-${index}`,
+            date: item.date || item.week || item.month || "-",
+            source: platformFilter === "all" ? "All Platforms" : platformFilter,
+            type: "Revenue",
+            description: "Aggregated revenue",
+            amount: item.amount ?? 0,
+            status: "Completed",
+          }),
+        );
+
+        setChartData(rows);
+        setError(null);
+      } else if (!res.success) {
+        setError(res.error?.message || "Failed to load revenue report");
+        setChartData([]);
+      } else {
+        setError("Failed to load revenue report");
+        setChartData([]);
+      }
+
+      setLoading(false);
+    };
+
+    fetchReport();
+  }, [token, groupBy, platformFilter]);
+
+  const filteredData = useMemo(
+    () =>
+      chartData.filter((t) => {
+        if (typeFilter !== "ALL" && t.type !== typeFilter) return false;
+        if (query && !t.source.toLowerCase().includes(query.toLowerCase())) return false;
+        return true;
+      }),
+    [chartData, typeFilter, query],
+  );
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="font-heading text-2xl font-bold tracking-tight">Revenue Overview</h2>
-          <p className="text-sm text-muted-foreground">Platform revenue and reports</p>
-        </div>
-        <div className="flex gap-2">
-          <Select value={range} onValueChange={setRange}>
-            <SelectTrigger className="w-[160px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="7">Last 7 days</SelectItem>
-              <SelectItem value="30">Last 30 days</SelectItem>
-              <SelectItem value="90">Last 90 days</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button variant="outline" onClick={() => window.print()}>
-            Export PDF
-          </Button>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Revenue Overview"
+        breadcrumb={[
+          { label: "Home", href: "/dashboard" },
+          { label: "Revenue Overview" },
+        ]}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Gross Revenue</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Category Revenue</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">{formatRevenue(mockSummary.grossRevenue)}</p>
+            <p className="text-2xl font-bold">
+              {summaryTotal !== null
+                ? new Intl.NumberFormat("en-IN", {
+                    style: "currency",
+                    currency: "INR",
+                  }).format(summaryTotal)
+                : "—"}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {transactionCount !== null
+                ? `${transactionCount} transactions in selected period`
+                : "No data"}
+            </p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Platform Commission</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Provider Commissions</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">{formatRevenue(mockSummary.platformCommission)}</p>
+            <p className="text-2xl font-bold">—</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Backend does not yet expose split by commissions; using aggregated revenue.
+            </p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Astrologer Payouts</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Subscription Revenue</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">{formatRevenue(mockSummary.astrologerPayouts)}</p>
+            <p className="text-2xl font-bold">—</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              To be powered by a dedicated subscription revenue report in a later phase.
+            </p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Net Revenue</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Retail Sales</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">{formatRevenue(mockSummary.netRevenue)}</p>
+            <p className="text-2xl font-bold">—</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              To be powered by product/retail analytics in a later phase.
+            </p>
           </CardContent>
         </Card>
       </div>
 
-      {/* Revenue by Category Table */}
       <Card>
         <CardHeader>
-          <CardTitle>Revenue by Category</CardTitle>
+          <CardTitle className="text-sm font-semibold">Detailed Revenue Transactions</CardTitle>
         </CardHeader>
         <CardContent>
           <DataTable
-            columns={categoryColumns}
-            data={mockCategoryPerformance}
-            filterColumnAccessor="category"
-            filterPlaceholder="Filter by category..."
+            columns={columns}
+            data={filteredData}
+            filterColumnAccessor="source"
+            filterPlaceholder="Filter by source..."
+            filterValue={query}
+            onFilterValueChange={setQuery}
+            toolbar={
+              <ListToolbar
+                query={query}
+                onQueryChange={setQuery}
+                queryPlaceholder="Search by source or description…"
+                filters={
+                  <div className="flex flex-wrap gap-2">
+                    <Select value={typeFilter} onValueChange={setTypeFilter}>
+                      <SelectTrigger className="w-[160px] h-9 text-xs">
+                        <SelectValue placeholder="Revenue Type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ALL">All Revenue Types</SelectItem>
+                        <SelectItem value="Revenue">Aggregated</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      value={groupBy}
+                      onValueChange={(v) =>
+                        setGroupBy(v as "day" | "week" | "month")
+                      }
+                    >
+                      <SelectTrigger className="w-[130px] h-9 text-xs">
+                        <SelectValue placeholder="Group by" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="day">Day</SelectItem>
+                        <SelectItem value="week">Week</SelectItem>
+                        <SelectItem value="month">Month</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      value={platformFilter}
+                      onValueChange={setPlatformFilter}
+                    >
+                      <SelectTrigger className="w-[150px] h-9 text-xs">
+                        <SelectValue placeholder="Platform" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All platforms</SelectItem>
+                        <SelectItem value="astrology">Astrology</SelectItem>
+                        <SelectItem value="vastu">Vastu</SelectItem>
+                        <SelectItem value="poojari">Poojari</SelectItem>
+                        <SelectItem value="handyman">Handyman</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                }
+                actions={
+                  <div className="flex items-center gap-2">
+                    {loading && (
+                      <span className="text-[11px] text-muted-foreground">
+                        Loading…
+                      </span>
+                    )}
+                    {error && (
+                      <span className="text-[11px] text-red-500">{error}</span>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const header = [
+                          "ID",
+                          "Date/Period",
+                          "Source",
+                          "Type",
+                          "Description",
+                          "Amount",
+                          "Status",
+                        ];
+                        const rows = filteredData.map((t) => [
+                          t.id,
+                          t.date,
+                          t.source,
+                          t.type,
+                          t.description,
+                          t.amount,
+                          t.status,
+                        ]);
+                        const csv = [header, ...rows]
+                          .map((r) =>
+                            r
+                              .map((v) =>
+                                `"${String(v).replace(/"/g, '""')}"`,
+                              )
+                              .join(","),
+                          )
+                          .join("\n");
+                        const blob = new Blob([csv], {
+                          type: "text/csv;charset=utf-8;",
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.setAttribute("download", "revenue-report.csv");
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        URL.revokeObjectURL(url);
+                      }}
+                    >
+                      Export Report
+                    </Button>
+                  </div>
+                }
+              />
+            }
           />
-        </CardContent>
-      </Card>
-
-      {/* Revenue by Provider Table (Placeholder) */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Revenue by Provider</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <DataTable
-            columns={providerRevenueColumns}
-            data={mockAstrologers} // Using astrologers mock for now
-            filterColumnAccessor="name"
-            filterPlaceholder="Filter by provider..."
-          />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Monthly Revenue Trends</CardTitle>
-          <p className="text-sm text-muted-foreground">Placeholder chart (static)</p>
-        </CardHeader>
-        <CardContent>
-          <div className="flex h-64 items-center justify-center rounded-lg border border-dashed bg-muted/30 text-muted-foreground">
-            Line chart — use Recharts when backend is ready
-          </div>
         </CardContent>
       </Card>
     </div>

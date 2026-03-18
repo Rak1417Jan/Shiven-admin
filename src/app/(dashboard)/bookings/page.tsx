@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { ArrowUpDown, MoreHorizontal, CalendarIcon } from "lucide-react";
 import { format } from "date-fns";
@@ -28,11 +28,36 @@ import {
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DataTable } from "@/components/shared/DataTable";
-import { mockBookings } from "@/data/mock";
+import { ListToolbar } from "@/components/shared/ListToolbar";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { Booking } from "@/types/admin";
+import { useAuthStore } from "@/store/auth";
+import {
+  getBookingConversation,
+  getBookingReport,
+  listBookings,
+  processRefund,
+  updateBooking,
+  type AdminBookingListItem,
+} from "@/lib/api/admin/bookings";
+import type { BookingStatus } from "@/types/backend";
 
-const columns: ColumnDef<Booking>[] = [
+interface BookingRow {
+  id: string;
+  platform: string;
+  status: BookingStatus;
+  dateTime: string;
+  amount: number;
+  paymentStatus: string;
+}
+
+const columns: ColumnDef<
+  BookingRow & {
+    onCancel?: () => void;
+    onRefund?: () => void;
+    onViewConversation?: () => void;
+    onViewReport?: () => void;
+  }
+>[] = [
   {
     id: "select",
     header: ({ table }) => (
@@ -60,36 +85,18 @@ const columns: ColumnDef<Booking>[] = [
     header: "Booking ID",
   },
   {
-    accessorKey: "customerName",
+    accessorKey: "platform",
     header: ({ column }) => {
       return (
         <Button
           variant="ghost"
           onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
         >
-          Customer
+          Platform
           <ArrowUpDown className="ml-2 h-4 w-4" />
         </Button>
       );
     },
-  },
-  {
-    accessorKey: "astrologerName",
-    header: ({ column }) => {
-      return (
-        <Button
-          variant="ghost"
-          onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-        >
-          Service Provider
-          <ArrowUpDown className="ml-2 h-4 w-4" />
-        </Button>
-      );
-    },
-  },
-  {
-    accessorKey: "service",
-    header: "Service Category",
   },
   {
     accessorKey: "dateTime",
@@ -114,12 +121,18 @@ const columns: ColumnDef<Booking>[] = [
   {
     accessorKey: "status",
     header: "Status",
-    cell: ({ row }) => <StatusBadge status={row.getValue("status")} />,
+    cell: ({ row }) => (
+      <StatusBadge status={String(row.getValue("status") || "").toUpperCase()} />
+    ),
   },
   {
-    accessorKey: "paymentStatus", // Assuming a paymentStatus field exists or will be added
+    accessorKey: "paymentStatus",
     header: "Payment Status",
-    cell: ({ row }) => <StatusBadge status={row.getValue("paymentStatus") || "PAID"} />,
+    cell: ({ row }) => (
+      <StatusBadge
+        status={String(row.getValue("paymentStatus") || "completed").toUpperCase()}
+      />
+    ),
   },
   {
     id: "actions",
@@ -143,11 +156,19 @@ const columns: ColumnDef<Booking>[] = [
               Copy Booking ID
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem>Cancel Booking</DropdownMenuItem>
-            <DropdownMenuItem>Reassign Provider</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => toast.info("Refund initiated (demo)")}>Issue Refund</DropdownMenuItem>
-            <DropdownMenuItem>View Conversation</DropdownMenuItem>
-            <DropdownMenuItem>View Service Report</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => booking.onCancel?.()}>
+              Cancel Booking
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled>Reassign Provider</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => booking.onRefund?.()}>
+              Issue Refund
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => booking.onViewConversation?.()}>
+              View Conversation
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => booking.onViewReport?.()}>
+              View Service Report
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       );
@@ -156,17 +177,114 @@ const columns: ColumnDef<Booking>[] = [
 ];
 
 export default function BookingsPage() {
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [dateRange, setDateRange] = useState<DateRange | undefined>(undefined);
+  const { token } = useAuthStore();
 
-  const filteredBookings = mockBookings.filter(
-    (b) => {
-      const statusMatch = statusFilter === "ALL" || b.status === statusFilter;
-      const bookingDate = new Date(b.dateTime);
-      const dateMatch = !dateRange?.from || (bookingDate >= dateRange.from && (!dateRange.to || bookingDate <= dateRange.to));
-      return statusMatch && dateMatch;
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [dateRange, setDateRange] = useState<DateRange | undefined>(undefined);
+  const [query, setQuery] = useState("");
+
+  const [bookings, setBookings] = useState<BookingRow[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = token;
+    if (!t) return;
+    const authToken = t;
+
+    async function loadBookings() {
+      setIsLoading(true);
+      const res = await listBookings(authToken, {
+        status: statusFilter === "ALL" ? undefined : (statusFilter.toLowerCase() as BookingStatus),
+        dateFrom: dateRange?.from?.toISOString(),
+        dateTo: dateRange?.to?.toISOString(),
+        page: 1,
+        limit: 50,
+      });
+
+      if (res.success && res.data) {
+        const rows: BookingRow[] = res.data.items.map((item: AdminBookingListItem) => ({
+          id: item.bookingId,
+          platform: item.platform,
+          status: item.status,
+          dateTime: item.createdAt,
+          amount: (item.pricing as any)?.totalAmount ?? 0,
+          paymentStatus: (item.pricing as any)?.paymentStatus ?? "completed",
+        }));
+
+        setBookings(rows);
+        setError(null);
+      } else if (!res.success) {
+        setError(res.error?.message || "Failed to load bookings");
+      } else {
+        setError("Failed to load bookings");
+      }
+
+      setIsLoading(false);
     }
-  );
+
+    loadBookings();
+  }, [token, statusFilter, dateRange]);
+
+  const enhancedBookings: (BookingRow & {
+    onCancel?: () => void;
+    onRefund?: () => void;
+  })[] = bookings.map((b) => ({
+    ...b,
+    onCancel: async () => {
+      if (!token) return;
+      const res = await updateBooking(token, b.id, {
+        status: "cancelled" as BookingStatus,
+      });
+      if (res.success) {
+        toast.success("Booking cancelled");
+        setBookings((prev) =>
+          prev.map((row) =>
+            row.id === b.id ? { ...row, status: "cancelled" as BookingStatus } : row,
+          ),
+        );
+      } else {
+        toast.error(res.error?.message || "Failed to cancel booking");
+      }
+    },
+    onRefund: async () => {
+      if (!token) return;
+      const res = await processRefund(token, b.id, {
+        amount: b.amount,
+        reason: "Admin-initiated refund from bookings table",
+        deductFromSubscriber: false,
+      });
+      if (res.success) {
+        toast.success("Refund initiated");
+      } else {
+        toast.error(res.error?.message || "Failed to initiate refund");
+      }
+    },
+    onViewConversation: async () => {
+      if (!token) return;
+      const res = await getBookingConversation(token, b.id, { page: 1, limit: 20 });
+      if (res.success && res.data) {
+        toast.info(
+          `Loaded ${res.data.messages.length} messages for booking ${b.id} (chat ${res.data.chatId})`,
+        );
+      } else {
+        toast.error("error" in res ? res.error?.message ?? "Failed to load conversation" : "Failed to load conversation");
+      }
+    },
+    onViewReport: async () => {
+      if (!token) return;
+      const res = await getBookingReport(token, b.id);
+      if (res.success && res.data) {
+        toast.info(
+          `Report status: ${res.data.status}${
+            res.data.feedback?.rating ? `, rating ${res.data.feedback.rating}` : ""
+          }`,
+        );
+      } else {
+        toast.error("error" in res ? res.error?.message ?? "Failed to load report" : "Failed to load report");
+      }
+    },
+  }));
 
   return (
     <div className="space-y-8">
@@ -175,67 +293,122 @@ export default function BookingsPage() {
           Customer Availed Services
         </h2>
         <p className="text-sm text-muted-foreground">
-          View and manage all customer bookings.
+          View and manage all customer services.
         </p>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        {/* Filters */}
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="Booking Status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ALL">All statuses</SelectItem>
-            <SelectItem value="CONFIRMED">Confirmed</SelectItem>
-            <SelectItem value="COMPLETED">Completed</SelectItem>
-            <SelectItem value="CANCELLED">Cancelled</SelectItem>
-            <SelectItem value="PENDING">Pending</SelectItem>
-          </SelectContent>
-        </Select>
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              id="date"
-              variant={"outline"}
-              className={cn(
-                "w-[240px] justify-start text-left font-normal",
-                !dateRange && "text-muted-foreground"
-              )}
-            >
-              <CalendarIcon className="mr-2 h-4 w-4" />
-              {dateRange?.from ? (
-                dateRange.to ? (
-                  `
-                  ${format(dateRange.from, "LLL dd, y")} -{" "}
-                  ${format(dateRange.to, "LLL dd, y")}
-                  `
-                ) : (
-                  format(dateRange.from, "LLL dd, y")
-                )
-              ) : (
-                <span>Pick a date range</span>
-              )}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="start">
-            <Calendar
-              initialFocus
-              mode="range"
-              defaultMonth={dateRange?.from}
-              selected={dateRange}
-              onSelect={setDateRange}
-              numberOfMonths={2}
-            />
-          </PopoverContent>
-        </Popover>
       </div>
 
       <DataTable
         columns={columns}
-        data={filteredBookings}
-        filterColumnAccessor="customerName"
-        filterPlaceholder="Filter bookings by customer..."
+        data={enhancedBookings}
+        filterColumnAccessor="id"
+        filterPlaceholder="Filter by Booking ID..."
+        filterValue={query}
+        onFilterValueChange={setQuery}
+        toolbar={
+          <ListToolbar
+            query={query}
+            onQueryChange={setQuery}
+            queryPlaceholder="Search by customer name..."
+            filters={
+              <>
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger className="w-[140px] h-9 text-xs">
+                    <SelectValue placeholder="Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All statuses</SelectItem>
+                    <SelectItem value="confirmed">Confirmed</SelectItem>
+                    <SelectItem value="completed">Completed</SelectItem>
+                    <SelectItem value="cancelled">Cancelled</SelectItem>
+                    <SelectItem value="pending">Pending</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant={"outline"}
+                      className={cn(
+                        "w-[200px] h-9 justify-start text-left font-normal text-xs",
+                        !dateRange && "text-muted-foreground"
+                      )}
+                    >
+                      <CalendarIcon className="mr-2 h-3.5 w-3.5" />
+                      {dateRange?.from ? (
+                        dateRange.to ? (
+                          `${format(dateRange.from, "LLL dd")} - ${format(dateRange.to, "LLL dd")}`
+                        ) : (
+                          format(dateRange.from, "LLL dd")
+                        )
+                      ) : (
+                        <span>Pick a date range</span>
+                      )}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0" align="start">
+                    <Calendar
+                      initialFocus
+                      mode="range"
+                      defaultMonth={dateRange?.from}
+                      selected={dateRange}
+                      onSelect={setDateRange}
+                      numberOfMonths={2}
+                    />
+                  </PopoverContent>
+                </Popover>
+              </>
+            }
+            actions={
+              <div className="flex items-center gap-2">
+                {isLoading && (
+                  <span className="text-[11px] text-muted-foreground">Loading...</span>
+                )}
+                {error && (
+                  <span className="text-[11px] text-red-500">{error}</span>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const header = [
+                      "Booking ID",
+                      "Platform",
+                      "Status",
+                      "Date/Time",
+                      "Amount",
+                      "Payment Status",
+                    ];
+                    const rows = enhancedBookings.map((b) => [
+                      b.id,
+                      b.platform,
+                      b.status,
+                      b.dateTime,
+                      b.amount,
+                      b.paymentStatus,
+                    ]);
+                    const csv = [header, ...rows]
+                      .map((r) =>
+                        r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","),
+                      )
+                      .join("\n");
+                    const blob = new Blob([csv], {
+                      type: "text/csv;charset=utf-8;",
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.setAttribute("download", "bookings.csv");
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Export CSV
+                </Button>
+              </div>
+            }
+          />
+        }
       />
     </div>
   );

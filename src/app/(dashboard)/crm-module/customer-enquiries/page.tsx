@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import { ArrowUpDown, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
@@ -16,10 +17,19 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { DataTable } from "@/components/shared/DataTable";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { mockEnquiries } from "@/data/mock/enquiries";
-import { Enquiry } from "@/data/mock/enquiries";
+import { useAuthStore } from "@/store/auth";
+import {
+  listEnquiries,
+  updateEnquiry,
+  type AdminEnquiryListItem,
+} from "@/lib/api/admin/enquiries";
 
-const columns: ColumnDef<Enquiry>[] = [
+type EnquiryRow = AdminEnquiryListItem & {
+  onMarkReplied?: () => void;
+  onClose?: () => void;
+};
+
+const columns: ColumnDef<EnquiryRow>[] = [
   {
     id: "select",
     header: ({ table }) => (
@@ -43,33 +53,22 @@ const columns: ColumnDef<Enquiry>[] = [
     enableHiding: false,
   },
   {
-    accessorKey: "name",
+    accessorKey: "subject",
     header: ({ column }) => {
       return (
         <Button
           variant="ghost"
           onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
         >
-          Customer Name
+          Subject
           <ArrowUpDown className="ml-2 h-4 w-4" />
         </Button>
       );
     },
   },
   {
-    accessorKey: "email",
-    header: "Email",
-  },
-  {
-    accessorKey: "source",
-    header: "Source",
-  },
-  {
-    accessorKey: "message",
-    header: "Message",
-    cell: ({ row }) => (
-      <div className="w-[250px] truncate">{row.getValue("message")}</div>
-    ),
+    accessorKey: "type",
+    header: "Type",
   },
   {
     accessorKey: "status",
@@ -101,14 +100,17 @@ const columns: ColumnDef<Enquiry>[] = [
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>Actions</DropdownMenuLabel>
             <DropdownMenuItem
-              onClick={() => navigator.clipboard.writeText(enquiry.id)}
+              onClick={() => navigator.clipboard.writeText(enquiry.queryId)}
             >
               Copy Enquiry ID
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem>View Details</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => toast.info("Mark as Replied (demo)")}>Mark as Replied</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => toast.success("Close enquiry (demo)")}>Close Enquiry</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => enquiry.onMarkReplied?.()}>
+              Mark as Replied
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => enquiry.onClose?.()}>
+              Close Enquiry
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       );
@@ -117,6 +119,76 @@ const columns: ColumnDef<Enquiry>[] = [
 ];
 
 export default function CustomerEnquiriesPage() {
+  const { token } = useAuthStore();
+  const [items, setItems] = useState<EnquiryRow[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    const load = async () => {
+      setLoading(true);
+      const res = await listEnquiries(token, {
+        status: statusFilter === "all" ? undefined : statusFilter,
+        page: 1,
+        limit: 50,
+      });
+      if (res.success && res.data) {
+        const rows: EnquiryRow[] = res.data.enquiries.map((e) => ({
+          ...e,
+          onMarkReplied: async () => {
+            if (!token) return;
+            const r = await updateEnquiry(token, e.queryId, {
+              status: "answered",
+            });
+            if (r.success) {
+              toast.success("Enquiry marked as replied");
+              setItems((prev) =>
+                prev.map((row) =>
+                  row.queryId === e.queryId ? { ...row, status: "answered" } : row,
+                ),
+              );
+            } else {
+              toast.error(r.error?.message || "Failed to update enquiry");
+            }
+          },
+          onClose: async () => {
+            if (!token) return;
+            const r = await updateEnquiry(token, e.queryId, {
+              status: "closed",
+            });
+            if (r.success) {
+              toast.success("Enquiry closed");
+              setItems((prev) =>
+                prev.map((row) =>
+                  row.queryId === e.queryId ? { ...row, status: "closed" } : row,
+                ),
+              );
+            } else {
+              toast.error(r.error?.message || "Failed to close enquiry");
+            }
+          },
+        }));
+        setItems(rows);
+        setError(null);
+      } else if (!res.success) {
+        setItems([]);
+        setError(res.error?.message || "Failed to load enquiries");
+      } else {
+        setItems([]);
+        setError("Failed to load enquiries");
+      }
+      setLoading(false);
+    };
+    load();
+  }, [token, statusFilter]);
+
+  const filtered = useMemo(
+    () => items,
+    [items],
+  );
+
   return (
     <div className="space-y-8">
       <div>
@@ -129,9 +201,32 @@ export default function CustomerEnquiriesPage() {
       </div>
       <DataTable
         columns={columns}
-        data={mockEnquiries}
-        filterColumnAccessor="name"
-        filterPlaceholder="Filter enquiries by name..."
+        data={filtered}
+        filterColumnAccessor="subject"
+        filterPlaceholder="Filter enquiries by subject..."
+        toolbar={
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-muted-foreground">Status:</span>
+              <select
+                className="h-8 rounded-md border border-[#C8D0DC] px-2 text-xs"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="all">All</option>
+                <option value="open">Open</option>
+                <option value="answered">Answered</option>
+                <option value="closed">Closed</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              {loading && (
+                <span className="text-[11px] text-muted-foreground">Loading…</span>
+              )}
+              {error && <span className="text-[11px] text-red-500">{error}</span>}
+            </div>
+          </div>
+        }
       />
     </div>
   );

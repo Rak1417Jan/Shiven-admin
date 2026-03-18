@@ -1,10 +1,150 @@
 "use client";
 
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { ColumnDef } from "@tanstack/react-table";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { DataTable } from "@/components/shared/DataTable";
+import { ListToolbar } from "@/components/shared/ListToolbar";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useAuthStore } from "@/store/auth";
+import { deleteFile, listAdminFiles, uploadFile } from "@/lib/api/admin/files";
 
 export default function FilesResourcesPage() {
+  const { token } = useAuthStore();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [query, setQuery] = useState("");
+  const [folder, setFolder] = useState<string>("");
+  const [type, setType] = useState<string>("");
+  const [loading, setLoading] = useState(false);
+  const [rows, setRows] = useState<
+    Array<{
+      id: string;
+      name: string;
+      folder: string;
+      type: string;
+      size: string;
+      created: string;
+      onDelete?: () => void;
+      url?: string;
+    }>
+  >([]);
+
+  const columns: ColumnDef<(typeof rows)[number]>[] = useMemo(
+    () => [
+      { accessorKey: "name", header: "File Name" },
+      { accessorKey: "folder", header: "Folder" },
+      { accessorKey: "type", header: "Type" },
+      { accessorKey: "size", header: "Size" },
+      { accessorKey: "created", header: "Uploaded" },
+      {
+        id: "actions",
+        header: "Actions",
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div className="flex gap-1">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (r.url) window.open(r.url, "_blank");
+                  else toast.info("No download URL provided by backend.");
+                }}
+              >
+                Download
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => r.onDelete?.()}>
+                Delete
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [],
+  );
+
+  const load = async () => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const res = await listAdminFiles(token, {
+        limit: 200,
+        folder: folder || undefined,
+        type: type || undefined,
+      });
+      if (res.success && res.data) {
+        const d = res.data as any;
+        const list = d.items ?? d.files ?? d.data ?? [];
+        setRows(
+          (Array.isArray(list) ? list : []).map((f: any) => {
+            const id = f.id ?? f.fileId ?? "";
+            const bytes = typeof f.sizeBytes === "number" ? f.sizeBytes : typeof f.size === "number" ? f.size : null;
+            const size =
+              typeof bytes === "number"
+                ? bytes > 1024 * 1024
+                  ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+                  : `${Math.max(1, Math.round(bytes / 1024))} KB`
+                : String(f.size ?? "—");
+            return {
+              id,
+              name: f.name ?? f.filename ?? "—",
+              folder: f.folder ?? "—",
+              type: f.type ?? f.mimeType ?? "—",
+              size,
+              created: f.createdAt ? new Date(f.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—",
+              url: f.url ?? f.downloadUrl,
+              onDelete: () => handleDelete(id),
+            };
+          }),
+        );
+      } else {
+        setRows([]);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, folder, type]);
+
+  const handleDelete = async (fileId: string) => {
+    if (!token) return;
+    const res = await deleteFile(token, fileId);
+    if (res.success) {
+      toast.success("Deleted.");
+      load();
+    } else {
+      toast.error((res as any).error?.message ?? "Failed to delete.");
+    }
+  };
+
+  const handleUpload = async (f: File) => {
+    if (!token) return;
+    const lower = f.type.toLowerCase();
+    const fileType: "image" | "document" | "video" =
+      lower.startsWith("image/") ? "image" : lower.startsWith("video/") ? "video" : "document";
+    const folderKey: "profile" | "portfolio" | "documents" | "chat" = "documents";
+    try {
+      const res = await uploadFile(token, f, fileType, folderKey);
+      if ((res as any)?.success === false) {
+        toast.error((res as any)?.error?.message ?? "Upload failed.");
+      } else {
+        toast.success("Uploaded.");
+        await load();
+      }
+    } catch {
+      toast.error("Upload failed.");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -15,83 +155,84 @@ export default function FilesResourcesPage() {
         ]}
       />
 
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" className="text-xs">+ New Folder</Button>
-        <Button size="sm" variant="outline" className="text-xs">+ Upload File</Button>
-        <Button size="sm" variant="outline" className="text-xs">Manage Storage</Button>
-      </div>
-
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm font-semibold">Storage Summary</CardTitle>
+          <CardTitle className="text-sm font-semibold">Files</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-3 text-xs md:grid-cols-4">
-          <div className="rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
-            <div className="text-[11px] text-muted-foreground">Total Storage</div>
-            <div className="text-sm font-semibold text-foreground">100 GB</div>
-          </div>
-          <div className="rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
-            <div className="text-[11px] text-muted-foreground">Used</div>
-            <div className="text-sm font-semibold text-foreground">65 GB (65%)</div>
-          </div>
-          <div className="rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
-            <div className="text-[11px] text-muted-foreground">Images</div>
-            <div className="text-sm font-semibold text-foreground">40 GB</div>
-          </div>
-          <div className="rounded-md border border-[#C8D0DC] bg-[#F9FAFC] p-2">
-            <div className="text-[11px] text-muted-foreground">Documents / Videos</div>
-            <div className="text-sm font-semibold text-foreground">25 GB</div>
-          </div>
-        </CardContent>
-      </Card>
+        <CardContent>
+          <input
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleUpload(f);
+              if (fileInputRef.current) fileInputRef.current.value = "";
+            }}
+          />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">Root Directory</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2 text-xs">
-          {["Platform Assets (12 files)", "Subscriber Documents (1,250 files)", "Customer Uploads (3,450 files)", "Reports & Analytics (85 files)", "Templates (45 files)", "Backups (15 files)"].map((folder) => (
-            <div key={folder} className="flex items-center justify-between rounded-md border border-[#C8D0DC] bg-[#F9FAFC] px-3 py-2">
-              <span className="font-medium text-foreground">📁 {folder}</span>
-              <div className="flex gap-1">
-                <Button size="xs" variant="outline">Download</Button>
-                <Button size="xs" variant="outline">Share</Button>
-                <Button size="xs" variant="outline">Delete</Button>
-              </div>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">Platform Assets</CardTitle>
-        </CardHeader>
-        <CardContent className="overflow-x-auto text-xs">
-          <table className="min-w-full border-separate border-spacing-y-1">
-            <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">File Name</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Type</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Size</th>
-                <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Uploaded By</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { name: "logo-astrology.png", type: "Image", size: "45 KB", by: "Admin" },
-                { name: "logo-vastu.png", type: "Image", size: "42 KB", by: "Admin" },
-                { name: "banner-homepage.jpg", type: "Image", size: "2.5 MB", by: "Admin" },
-              ].map((row) => (
-                <tr key={row.name} className="bg-white shadow-sm">
-                  <td className="rounded-l-md px-3 py-2 font-medium text-foreground">{row.name}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.type}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.size}</td>
-                  <td className="rounded-r-md px-3 py-2 text-muted-foreground">{row.by}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {loading && <p className="mb-2 text-xs text-muted-foreground">Loading…</p>}
+          <DataTable
+            columns={columns}
+            data={rows}
+            filterColumnAccessor="name"
+            filterPlaceholder="Filter by file name..."
+            filterValue={query}
+            onFilterValueChange={setQuery}
+            toolbar={
+              <ListToolbar
+                query={query}
+                onQueryChange={setQuery}
+                queryPlaceholder="Search files…"
+                filters={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select value={folder} onValueChange={(v) => setFolder(v === "__all__" ? "" : v)}>
+                      <SelectTrigger className="h-8 w-[160px] text-xs">
+                        <SelectValue placeholder="Folder" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__all__">All folders</SelectItem>
+                        <SelectItem value="profile">profile</SelectItem>
+                        <SelectItem value="portfolio">portfolio</SelectItem>
+                        <SelectItem value="documents">documents</SelectItem>
+                        <SelectItem value="chat">chat</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select value={type} onValueChange={(v) => setType(v === "__all__" ? "" : v)}>
+                      <SelectTrigger className="h-8 w-[160px] text-xs">
+                        <SelectValue placeholder="Type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__all__">All types</SelectItem>
+                        <SelectItem value="image">image</SelectItem>
+                        <SelectItem value="document">document</SelectItem>
+                        <SelectItem value="video">video</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                }
+                actions={
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={load}>
+                      Refresh
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      + Upload File
+                    </Button>
+                    <Button size="sm" onClick={() => toast.info("Folder creation requires backend support.")}>
+                      + New Folder
+                    </Button>
+                  </div>
+                }
+              />
+            }
+          />
         </CardContent>
       </Card>
     </div>

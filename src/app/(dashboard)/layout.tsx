@@ -5,6 +5,7 @@ import { useState } from "react";
 import { AdminSidebar } from "@/components/shared/AdminSidebar";
 import { AdminTopbar } from "@/components/shared/AdminTopbar";
 import { AuthGuard } from "@/components/shared/AuthGuard";
+import { HeaderCategories } from "@/components/shared/HeaderCategories";
 
 export default function DashboardLayout({
   children,
@@ -22,6 +23,7 @@ export default function DashboardLayout({
             onToggleSidebar={() => setCollapsed((prev) => !prev)}
             sidebarCollapsed={collapsed}
           />
+          <HeaderCategories />
           <main className="flex-1 overflow-auto bg-[#F2F4F8]">
             <div className="mx-auto w-full max-w-6xl px-4 py-6">
               <div className="rounded-lg bg-white p-4 shadow-sm">{children}</div>

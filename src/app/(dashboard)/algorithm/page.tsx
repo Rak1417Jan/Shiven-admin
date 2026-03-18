@@ -1,10 +1,83 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { SlideDrawer } from "@/components/shared/SlideDrawer";
+import { Textarea } from "@/components/ui/textarea";
+import { useAuthStore } from "@/store/auth";
+import { getAlgorithmConfig, updateAlgorithmConfig } from "@/lib/api/admin/algorithm";
 
 export default function AlgorithmPage() {
+  const { token } = useAuthStore();
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [config, setConfig] = useState<Record<string, unknown> | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [draftJson, setDraftJson] = useState("");
+
+  const prettyConfig = useMemo(() => {
+    if (!config) return "{}";
+    try {
+      return JSON.stringify(config, null, 2);
+    } catch {
+      return "{}";
+    }
+  }, [config]);
+
+  const load = async () => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const res = await getAlgorithmConfig(token);
+      if (res.success) {
+        const next = (res.data as any)?.config ?? (res.data as any) ?? {};
+        setConfig(next);
+      } else {
+        toast.error((res as any).error?.message ?? "Failed to load config.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  const handleOpenEdit = () => {
+    setDraftJson(prettyConfig);
+    setDrawerOpen(true);
+  };
+
+  const handleSave = async () => {
+    if (!token) return;
+    let parsed: any;
+    try {
+      parsed = JSON.parse(draftJson || "{}");
+    } catch {
+      toast.error("Invalid JSON.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await updateAlgorithmConfig(token, parsed);
+      if (res.success) {
+        toast.success("Config updated.");
+        setDrawerOpen(false);
+        setConfig(parsed);
+      } else {
+        toast.error((res as any).error?.message ?? "Failed to save.");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -15,80 +88,53 @@ export default function AlgorithmPage() {
         ]}
       />
 
-      <p className="text-sm text-muted-foreground">Configure matching, recommendation, and prediction algorithms.</p>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm font-semibold">Astrology Matching Algorithm</CardTitle>
-            <p className="text-[11px] text-muted-foreground">Current Version: v2.5 · Last Updated: 10 Mar 2024</p>
-          </CardHeader>
-          <CardContent className="space-y-1 text-xs">
-            <div>Parameters: Guna Milan Weight 60%, Manglik Consideration Enabled, Nakshatra Compatibility Enabled</div>
-            <Button size="sm" variant="outline" className="mt-2 text-xs">Configure</Button>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm font-semibold">Handyman Recommendation Algorithm</CardTitle>
-            <p className="text-[11px] text-muted-foreground">Current Version: v1.8 · Last Updated: 05 Mar 2024</p>
-          </CardHeader>
-          <CardContent className="space-y-1 text-xs">
-            <div>Distance 40%, Rating 30%, Price 20%, Availability 10%</div>
-            <Button size="sm" variant="outline" className="mt-2 text-xs">Configure</Button>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm font-semibold">Vastu Direction Algorithm</CardTitle>
-            <p className="text-[11px] text-muted-foreground">Current Version: v2.0</p>
-          </CardHeader>
-          <CardContent>
-            <Button size="sm" variant="outline" className="text-xs">Configure</Button>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm font-semibold">Poojari Matching Algorithm</CardTitle>
-            <p className="text-[11px] text-muted-foreground">Current Version: v1.5</p>
-          </CardHeader>
-          <CardContent>
-            <Button size="sm" variant="outline" className="text-xs">Configure</Button>
-          </CardContent>
-        </Card>
-      </div>
-
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm font-semibold">Algorithm Performance Metrics</CardTitle>
+          <div className="flex items-center justify-between gap-3">
+            <CardTitle className="text-sm font-semibold">Algorithm Config</CardTitle>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" className="text-xs" onClick={load} disabled={loading}>
+                {loading ? "Refreshing..." : "Refresh"}
+              </Button>
+              <Button size="sm" variant="outline" className="text-xs" onClick={handleOpenEdit} disabled={!config}>
+                Edit JSON
+              </Button>
+            </div>
+          </div>
         </CardHeader>
-        <CardContent className="overflow-x-auto text-xs">
-          <table className="min-w-full border-separate border-spacing-y-1">
-            <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Algorithm</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Accuracy</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Speed</th>
-                <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">User Satisfaction</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { name: "Astrology Matching", accuracy: "94%", speed: "0.8s", satisfaction: "4.8/5" },
-                { name: "Handyman Recommendation", accuracy: "89%", speed: "0.5s", satisfaction: "4.6/5" },
-                { name: "Vastu Direction", accuracy: "92%", speed: "0.3s", satisfaction: "4.7/5" },
-              ].map((row) => (
-                <tr key={row.name} className="bg-white shadow-sm">
-                  <td className="rounded-l-md px-3 py-2 font-medium text-foreground">{row.name}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.accuracy}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.speed}</td>
-                  <td className="rounded-r-md px-3 py-2 text-muted-foreground">{row.satisfaction}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <CardContent className="text-xs">
+          {!config ? (
+            <p className="text-muted-foreground">No config loaded.</p>
+          ) : (
+            <pre className="max-h-[420px] overflow-auto rounded-md border bg-muted/30 p-3 text-[11px] leading-relaxed">
+              {prettyConfig}
+            </pre>
+          )}
         </CardContent>
       </Card>
+
+      <SlideDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        title="Edit Algorithm Config (JSON)"
+        footer={
+          <div className="flex w-full gap-2">
+            <Button type="button" variant="outline" className="w-1/2" onClick={() => setDrawerOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="button" className="w-1/2" onClick={handleSave} disabled={saving}>
+              {saving ? "Saving..." : "Save"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">
+            Paste valid JSON. This will replace the entire algorithm config.
+          </p>
+          <Textarea value={draftJson} onChange={(e) => setDraftJson(e.target.value)} className="min-h-[420px] font-mono text-[11px]" />
+        </div>
+      </SlideDrawer>
     </div>
   );
 }

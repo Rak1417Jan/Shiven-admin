@@ -1,10 +1,111 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
+import { ColumnDef } from "@tanstack/react-table";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useAuthStore } from "@/store/auth";
+import { listUpdates } from "@/lib/api/admin/updates";
+import { listClientVersions } from "@/lib/api/admin/clientVersions";
+import { DataTable } from "@/components/shared/DataTable";
+import { ListToolbar } from "@/components/shared/ListToolbar";
+import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/shared/StatusBadge";
 
 export default function UpdatesPage() {
+  const { token } = useAuthStore();
+  const [tab, setTab] = useState<"updates" | "pending" | "clients">("updates");
+  const [updatesQuery, setUpdatesQuery] = useState("");
+  const [clientQuery, setClientQuery] = useState("");
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [updatesLoading, setUpdatesLoading] = useState(false);
+  const [clientsLoading, setClientsLoading] = useState(false);
+  const [updatesRows, setUpdatesRows] = useState<Array<{ id: string; platform: string; title: string; version?: string; updatedAt: string }>>([]);
+  const [clientsRows, setClientsRows] = useState<Array<{ id: string; platform: string; version: string; releasedAt: string }>>([]);
+
+  useEffect(() => {
+    if (!token) return;
+
+    if (tab === "clients") {
+      setClientsLoading(true);
+      listClientVersions(token)
+        .then((res) => {
+          if (res.success && res.data) {
+            const d = res.data as any;
+            const list = d.items ?? d.versions ?? [];
+            setClientsRows(
+              list.map((c: any) => ({
+                id: String(c.id ?? ""),
+                platform: String(c.platform ?? "—"),
+                version: String(c.version ?? "—"),
+                releasedAt: c.releasedAt
+                  ? new Date(c.releasedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+                  : "—",
+              })),
+            );
+          } else {
+            setClientsRows([]);
+          }
+        })
+        .catch(() => setClientsRows([]))
+        .finally(() => setClientsLoading(false));
+      return;
+    }
+
+    setUpdatesLoading(true);
+    const platform = tab === "pending" ? "pending" : undefined;
+    listUpdates(token, { limit: 100, platform } as any)
+      .then((res) => {
+        if (res.success && res.data) {
+          const d = res.data as { items?: any[]; updates?: any[] };
+          const list = d.items ?? d.updates ?? [];
+          setUpdatesRows(
+            list.map((u: any) => ({
+              id: String(u.id ?? u.updateId ?? ""),
+              platform: String(u.platform ?? "—"),
+              title: String(u.title ?? "—"),
+              version: u.version ? String(u.version) : undefined,
+              updatedAt: u.publishedAt || u.createdAt
+                ? new Date(u.publishedAt || u.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+                : "—",
+            })),
+          );
+        } else {
+          setUpdatesRows([]);
+        }
+      })
+      .catch(() => setUpdatesRows([]))
+      .finally(() => setUpdatesLoading(false));
+  }, [token, tab, refreshNonce]);
+
+  const updatesColumns: ColumnDef<(typeof updatesRows)[number]>[] = useMemo(
+    () => [
+      { accessorKey: "id", header: "Update ID" },
+      { accessorKey: "platform", header: "Type" },
+      { accessorKey: "title", header: "Item" },
+      {
+        accessorKey: "updatedAt",
+        header: "Date",
+      },
+    ],
+    [],
+  );
+
+  const clientColumns: ColumnDef<(typeof clientsRows)[number]>[] = useMemo(
+    () => [
+      { accessorKey: "platform", header: "Platform" },
+      { accessorKey: "version", header: "Client Version" },
+      { accessorKey: "releasedAt", header: "Released" },
+      {
+        id: "actions",
+        header: "Status",
+        cell: () => <StatusBadge status="—" />,
+      },
+    ],
+    [],
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -15,7 +116,7 @@ export default function UpdatesPage() {
         ]}
       />
 
-      <Tabs defaultValue="updates">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as any)}>
         <TabsList className="mb-4 grid w-full grid-cols-3 text-[11px]">
           <TabsTrigger value="updates">Recent Updates</TabsTrigger>
           <TabsTrigger value="pending">Pending Reviews</TabsTrigger>
@@ -25,70 +126,60 @@ export default function UpdatesPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm font-semibold">Recent Updates Log</CardTitle>
+          <CardTitle className="text-sm font-semibold">
+            {tab === "clients" ? "Client Versions" : tab === "pending" ? "Pending Reviews Log" : "Recent Updates Log"}
+          </CardTitle>
         </CardHeader>
-        <CardContent className="overflow-x-auto text-xs">
-          <table className="min-w-full border-separate border-spacing-y-1">
-            <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Update ID</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Type</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Item</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Updated By</th>
-                <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { id: "UPD001", type: "Profile Update", item: "Dr. Aashish - Services", by: "Self", date: "15 Mar" },
-                { id: "UPD002", type: "Content Update", item: "Blog Post #45", by: "Priya (Admin)", date: "15 Mar" },
-                { id: "UPD003", type: "Price Change", item: "Rajesh Kumar - Plumbing", by: "Self", date: "14 Mar" },
-                { id: "UPD004", type: "Document Upload", item: "Pandit Gopal - Certificate", by: "Self", date: "14 Mar" },
-              ].map((row) => (
-                <tr key={row.id} className="bg-white shadow-sm">
-                  <td className="rounded-l-md px-3 py-2 text-muted-foreground">{row.id}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.type}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.item}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.by}</td>
-                  <td className="rounded-r-md px-3 py-2 text-muted-foreground">{row.date}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">Clients List Updates</CardTitle>
-        </CardHeader>
-        <CardContent className="overflow-x-auto text-xs">
-          <table className="min-w-full border-separate border-spacing-y-1">
-            <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="rounded-l-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Subscriber</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Platform</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">Old Clients</th>
-                <th className="bg-[#F2F4F8] px-3 py-2 text-left font-medium">New Clients</th>
-                <th className="rounded-r-md bg-[#F2F4F8] px-3 py-2 text-left font-medium">Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { subscriber: "Dr. Aashish", platform: "Astrology", old: 245, new: 250, date: "15 Mar" },
-                { subscriber: "Rajesh Kumar", platform: "Handyman", old: 312, new: 320, date: "15 Mar" },
-                { subscriber: "Pandit Gopal", platform: "Poojari", old: 187, new: 192, date: "14 Mar" },
-              ].map((row) => (
-                <tr key={row.subscriber} className="bg-white shadow-sm">
-                  <td className="rounded-l-md px-3 py-2 font-medium text-foreground">{row.subscriber}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.platform}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.old}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{row.new} (+{row.new - row.old})</td>
-                  <td className="rounded-r-md px-3 py-2 text-muted-foreground">{row.date}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <CardContent>
+          {tab === "clients" ? (
+            <div>
+              {clientsLoading && <p className="mb-2 text-xs text-muted-foreground">Loading…</p>}
+              <DataTable
+                columns={clientColumns}
+                data={clientsRows}
+                filterColumnAccessor="platform"
+                filterPlaceholder="Filter by platform..."
+                filterValue={clientQuery}
+                onFilterValueChange={setClientQuery}
+                toolbar={
+                  <ListToolbar
+                    query={clientQuery}
+                    onQueryChange={setClientQuery}
+                    queryPlaceholder="Search platforms…"
+                    actions={
+                      <Button size="sm" variant="outline" onClick={() => setRefreshNonce((n) => n + 1)}>
+                        Refresh
+                      </Button>
+                    }
+                  />
+                }
+              />
+            </div>
+          ) : (
+            <div>
+              {updatesLoading && <p className="mb-2 text-xs text-muted-foreground">Loading…</p>}
+              <DataTable
+                columns={updatesColumns}
+                data={updatesRows}
+                filterColumnAccessor="title"
+                filterPlaceholder="Filter by title..."
+                filterValue={updatesQuery}
+                onFilterValueChange={setUpdatesQuery}
+                toolbar={
+                  <ListToolbar
+                    query={updatesQuery}
+                    onQueryChange={setUpdatesQuery}
+                    queryPlaceholder="Search updates…"
+                    actions={
+                      <Button size="sm" variant="outline" onClick={() => setRefreshNonce((n) => n + 1)}>
+                        Refresh
+                      </Button>
+                    }
+                  />
+                }
+              />
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

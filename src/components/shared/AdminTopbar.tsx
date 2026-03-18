@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Bell, LogOut, Search, Menu, PlusCircle, ChevronDown } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
@@ -12,81 +12,13 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AdminSidebar } from "./AdminSidebar";
-
-const TITLES: Record<string, string> = {
-  "/dashboard": "Dashboard",
-  "/notifications": "Notifications",
-  "/users/providers/astrologers": "Astrologers",
-  "/users/providers/approvals": "Provider Approvals",
-  "/users/customers": "Customers",
-  "/services/categories": "Service Categories",
-  "/services/listings": "Service Listings",
-  "/services/pricing": "Pricing Rules",
-  "/services/tags": "Tags & Labels",
-  "/bookings": "Customer Availed Services",
-  "/subscriptions/provider-plans": "Provider Plans",
-  "/subscriptions/customer-premium-plans": "Customer Premium Plans",
-  "/revenue-wallet/overview": "Revenue Overview",
-  "/revenue-wallet/payouts": "Payouts",
-  "/revenue-wallet/wallet": "Digital Wallet",
-  "/content-learning/templates": "Templates",
-  "/content-learning/website": "Website Content",
-  "/content-learning/reports": "Reports",
-  "/content-learning/auto-messages": "Auto Messages",
-  "/content-learning/advertising-banners": "Advertising Banners",
-  "/content-learning/forms": "Dynamic Forms",
-  "/content-learning/video-lessons": "Video Lessons",
-  "/content-learning/online-courses": "Online Courses",
-  "/content-learning/online-books": "Online Books",
-  "/content-learning/myths-facts": "Myths & Facts",
-  "/content-learning/right-wrong": "Right & Wrong",
-  "/content-learning/remedies": "Remedies",
-  "/content-learning/practice-guides": "Practice Guides",
-  "/events-community/events": "Events & Activities",
-  "/events-community/forum": "Debate Forum",
-  "/events-community/collaborations": "Collaborations",
-  "/crm-module/contact-management": "Contact Management",
-  "/crm-module/customer-enquiries": "Customer Enquiries",
-  "/crm-module/service-requests": "Service Requests",
-  "/crm-module/customer-support-tickets": "Customer Support Tickets",
-  "/analytics/customer": "Customer Analytics",
-  "/analytics/provider": "Provider Analytics",
-  "/analytics/referral": "Referral Analytics",
-  "/marketing-communication/auto-mailer": "Auto Mailer",
-  "/marketing-communication/sms-whatsapp": "SMS / WhatsApp",
-  "/marketing-communication/mailing-list": "Mailing List",
-  "/files-resources": "Files & Resources",
-  "/staff-tasks/staff-management": "Staff Management",
-  "/staff-tasks/task-management": "Task Management",
-  "/system-settings/dropdown-management": "Dropdown Management",
-  "/system-settings/integrations": "Platform Integrations",
-  "/system-settings/integrations/payment-gateway": "Payment Gateway Integration",
-  "/system-settings/integrations/email-service": "Email Service Integration",
-  "/system-settings/integrations/calendar-sync": "Calendar Sync Integration",
-  "/system-settings/notification-settings": "Notification Settings",
-  "/system-settings/api-integrations": "API Integrations",
-  "/system-settings/platform-configuration": "Platform Configuration",
-};
-
-function getPageTitle(pathname: string): string {
-  if (pathname.startsWith("/users/providers/astrologers/") && !pathname.endsWith("/approvals")) {
-    const id = pathname.split("/").pop();
-    return id && id !== "astrologers" ? "Astrologer detail" : "Astrologers";
-  }
-  if (TITLES[pathname]) return TITLES[pathname];
-
-  // Handle nested paths like /users/providers/poojari
-  for (const [path, title] of Object.entries(TITLES)) {
-    if (path !== "/dashboard" && pathname.startsWith(path + "/")) return title;
-  }
-
-  return "Admin";
-}
+import { getPageTitleFromRegistry } from "@/config/navigation";
+import { useAuthStore } from "@/store/auth";
 
 export function AdminTopbar({
   onToggleSidebar,
@@ -96,12 +28,15 @@ export function AdminTopbar({
   sidebarCollapsed?: boolean;
 }) {
   const pathname = usePathname();
-  const title = getPageTitle(pathname);
-   const [platform, setPlatform] = useState<string>("All Platforms");
+  const title = getPageTitleFromRegistry(pathname);
+  const [platform, setPlatform] = useState<string>("All Platforms");
+  const router = useRouter();
+  const user = useAuthStore((state) => state.user);
+  const logout = useAuthStore((state) => state.logout);
 
   const handleLogout = () => {
-    localStorage.removeItem("astro-admin-auth");
-    window.location.href = "/login";
+    logout();
+    router.replace("/login");
   };
 
   return (
@@ -129,10 +64,12 @@ export function AdminTopbar({
           </Sheet>
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
-              AC
+              {user?.firstName?.[0]?.toUpperCase() ?? "A"}
             </div>
             <div className="hidden flex-col text-xs sm:flex">
-              <span className="font-semibold text-[#2E5FA3]">Admin Console</span>
+              <span className="font-semibold text-[#2E5FA3]">
+                {user?.displayName || user?.email || "Admin Console"}
+              </span>
               <span className="text-[10px] text-muted-foreground">
                 Multi-Platform Control Center
               </span>
@@ -155,7 +92,7 @@ export function AdminTopbar({
             <DropdownMenuContent align="center">
               <DropdownMenuLabel>Select Platform View</DropdownMenuLabel>
               <DropdownMenuSeparator />
-              {["All Platforms", "Astrology Platform", "Vastu Platform", "Poojari Platform", "Handyman Platform"].map(
+              {["All Platforms", "Astrology", "Vastu", "Poojari", "Handyman"].map(
                 (name) => (
                   <DropdownMenuItem
                     key={name}
@@ -210,9 +147,6 @@ export function AdminTopbar({
             className="relative inline-flex h-9 w-9 items-center justify-center rounded-md border border-transparent bg-transparent text-[#2E5FA3] hover:bg-[#F2F4F8]"
           >
             <Bell className="h-4 w-4" />
-            <span className="absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-secondary px-1 text-[9px] font-semibold text-secondary-foreground">
-              28
-            </span>
           </button>
 
           <DropdownMenu>
@@ -222,7 +156,9 @@ export function AdminTopbar({
                 size="sm"
                 className="flex items-center gap-2 text-xs font-medium"
               >
-                <span className="hidden sm:inline">Admin User</span>
+                <span className="hidden sm:inline">
+                  {user?.displayName || user?.email || "Admin User"}
+                </span>
                 <ChevronDown className="h-3 w-3" />
               </Button>
             </DropdownMenuTrigger>
@@ -239,7 +175,7 @@ export function AdminTopbar({
                 <Link href="/activity-log">Activity Log</Link>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => handleLogout()}>
+              <DropdownMenuItem onSelect={handleLogout}>
                 <LogOut className="mr-2 h-4 w-4" />
                 Logout
               </DropdownMenuItem>
