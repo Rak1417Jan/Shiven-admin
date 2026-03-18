@@ -276,6 +276,8 @@ export default function StaffManagementPage() {
               placeholder="Leave empty to send invite email"
               value={form.temporaryPassword}
               onChange={(e) => setForm((f) => ({ ...f, temporaryPassword: e.target.value }))}
+              autoComplete="new-password"
+              maxLength={70}
             />
           </div>
         </div>
