@@ -32,8 +32,9 @@ export async function createStaff(
     email: string;
     name: string;
     role: string;
-    platforms?: Platform[];
+    platforms?: Platform[] | string[];
     temporaryPassword?: string;
+    phone?: string;
   },
 ) {
   return await api.post<any>("/api/admin/staff", data, {

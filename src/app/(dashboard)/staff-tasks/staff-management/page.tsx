@@ -68,8 +68,11 @@ const columns: ColumnDef<StaffRow>[] = [
   },
 ];
 
-const ROLES = ["Super Admin", "Content Manager", "Subscriber Manager", "Finance Admin", "Support Staff"];
-const PLATFORMS = ["astrology", "vastu", "poojari", "handyman"];
+const ROLES = [
+  { label: "Super Admin", value: "superAdmin" },
+  { label: "Admin", value: "admin" },
+];
+const PLATFORMS = ["all", "web", "ios", "android"];
 
 export default function StaffManagementPage() {
   const { token } = useAuthStore();
@@ -81,9 +84,10 @@ export default function StaffManagementPage() {
   const [form, setForm] = useState({
     name: "",
     email: "",
-    role: "Support Staff",
+    role: "admin",
     platforms: [] as string[],
     temporaryPassword: "",
+    phone: "",
   });
 
   useEffect(() => {
@@ -125,16 +129,17 @@ export default function StaffManagementPage() {
       role: form.role,
       platforms: form.platforms.length ? (form.platforms as any) : undefined,
       temporaryPassword: form.temporaryPassword || undefined,
+      phone: form.phone.trim() || undefined,
     });
     if (res.success) {
-      toast.success("Staff created. Refreshing list…");
+      toast.success(res.data?.message || "Staff created. Refreshing list…");
       setDrawerOpen(false);
-      setForm({ name: "", email: "", role: "Support Staff", platforms: [], temporaryPassword: "" });
-      if (res.data?.id) {
+      setForm({ name: "", email: "", role: "admin", platforms: [], temporaryPassword: "", phone: "" });
+      if (res.data?.userId) {
         setRows((prev) => [
           ...prev,
           {
-            id: res.data.id,
+            id: res.data.userId,
             name: form.name.trim(),
             email: form.email.trim(),
             role: form.role,
@@ -218,6 +223,15 @@ export default function StaffManagementPage() {
             />
           </div>
           <div className="space-y-2">
+            <Label>Phone (optional)</Label>
+            <Input
+              type="tel"
+              placeholder="+919876543210"
+              value={form.phone}
+              onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-2">
             <Label>Role</Label>
             <Select value={form.role} onValueChange={(v) => setForm((f) => ({ ...f, role: v }))}>
               <SelectTrigger>
@@ -225,8 +239,8 @@ export default function StaffManagementPage() {
               </SelectTrigger>
               <SelectContent>
                 {ROLES.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {r}
+                  <SelectItem key={r.value} value={r.value}>
+                    {r.label}
                   </SelectItem>
                 ))}
               </SelectContent>
