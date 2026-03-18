@@ -165,11 +165,11 @@ export default function EventsPage() {
   const handleViewRegistrations = async (eventId: string) => {
     if (!token) return;
     const res = await listEventRegistrations(token, eventId, { page: 1, limit: 1 });
-    const total = (res?.data as any)?.pagination?.total;
+    const total = (res.success && res.data) ? (res.data as any)?.pagination?.total : undefined;
     if (res.success) {
       toast.success(`Registrations loaded.` + (typeof total === "number" ? ` Total: ${total}` : ""));
     } else {
-      toast.error((res as any).error?.message ?? "Failed to load registrations.");
+      toast.error(res.error.message || "Failed to load registrations.");
     }
   };
 
@@ -199,8 +199,10 @@ export default function EventsPage() {
         toast.success(drawerMode === "create" ? "Event created." : "Event updated.");
         setDrawerOpen(false);
         load();
+      } else if (res && !res.success) {
+        toast.error(res.error.message || "Failed to save.");
       } else {
-        toast.error((res as any)?.error?.message ?? "Failed to save.");
+        toast.error("Failed to save.");
       }
     } finally {
       setSaving(false);

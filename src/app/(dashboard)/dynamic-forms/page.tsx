@@ -107,8 +107,8 @@ export default function DynamicFormsPage() {
     setDrawerOpen(true);
 
     const res = await getForm(token, formId);
-    if (!res?.success || !res.data) {
-      toast.error(res?.error ?? "Failed to load form.");
+    if (!res.success || !res.data) {
+      toast.error(!res.success ? res.error.message : "Failed to load form.");
       return;
     }
 
@@ -129,23 +129,23 @@ export default function DynamicFormsPage() {
   const handleDisableForm = async (formId: string) => {
     if (!token) return;
     const res = await updateForm(token, formId, { status: "archived" });
-    if (res?.success) {
+    if (res.success) {
       toast.success("Form disabled.");
       await loadForms();
       setDrawerOpen(false);
     } else {
-      toast.error(res?.error ?? "Failed to disable form.");
+      toast.error(res.error.message || "Failed to disable form.");
     }
   };
 
   const handleViewSubmissions = async (formId: string) => {
     if (!token) return;
     const res = await listFormSubmissions(token, formId, { page: 1, limit: 1 });
-    const total = (res?.data as any)?.pagination?.total ?? (res?.data as any)?.pagination?.totalPages;
-    if (res?.success) {
+    const total = (res.success && res.data) ? (res.data as any)?.pagination?.total ?? (res.data as any)?.pagination?.totalPages : undefined;
+    if (res.success) {
       toast.success(`Submissions loaded.` + (typeof total === "number" ? ` Total: ${total}` : ""));
     } else {
-      toast.error(res?.error ?? "Failed to load submissions.");
+      toast.error(res.error.message || "Failed to load submissions.");
     }
   };
 
@@ -211,14 +211,14 @@ export default function DynamicFormsPage() {
       const res =
         drawerMode === "create"
           ? await createForm(token, payload as any)
-          : await updateForm(token, editingFormId, payload as any);
+          : await updateForm(token, editingFormId!, payload as any);
 
-      if (res?.success) {
+      if (res.success) {
         toast.success(drawerMode === "create" ? "Form created." : "Form updated.");
         setDrawerOpen(false);
         await loadForms();
       } else {
-        toast.error(res?.error ?? "Failed to save form.");
+        toast.error(!res.success ? res.error.message : "Failed to save form.");
       }
     } finally {
       setSaving(false);

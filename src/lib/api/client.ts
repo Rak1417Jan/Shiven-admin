@@ -7,6 +7,7 @@ export type SuccessResponse<T> = {
   data?: T;
   message?: string;
   traceId?: string; // Appended by client for debugging
+  error?: undefined; // Allows safe optional chaining
 };
 
 export type ErrorDetail = {
@@ -22,6 +23,7 @@ export type ErrorResponse = {
     details?: ErrorDetail[];
     traceId?: string;
   };
+  data?: undefined; // Allows safe optional chaining
 };
 
 export type ApiResponse<T> = SuccessResponse<T> | ErrorResponse;
